@@ -37,10 +37,34 @@ function cell(i) {
   if (i <= 3 * S) return [S + 1, 3 * S - i + 1];
   return [4 * S - i + 1, 1];
 }
-// Keep in sync with buildCost/rentOf in game.js / Game.php.
+// Keep in sync with buildCost/rentOf/sellValue/buyoutPrice/fullGroup in game.js / Game.php.
 const HOTEL = 4; // building level: 0-3 houses, 4 = hotel
 const buildCost = (t, h) => (h >= 3 ? t.price : Math.floor(t.price / 2));
 const rentOf = (t, h) => t.rent * (h >= HOTEL ? 6 : 1 + h);
+const invested = (t, h) => { let s = t.price; for (let l = 0; l < h; l++) s += buildCost(t, l); return s; };
+const sellValue = (t, h) => Math.floor(invested(t, h) / 2);
+const buyoutPrice = (t, h) => Math.floor(invested(t, h) * 1.5);
+const fullGroup = (s, i) => !!s.owners[i] && !!BOARD[i].group
+  && BOARD.every((t, j) => t.group !== BOARD[i].group || s.owners[j] === s.owners[i]);
+const rentAt = (s, i) => rentOf(BOARD[i], s.houses?.[i] ?? 0) * (fullGroup(s, i) ? 2 : 1);
+
+// Keep in sync with game.js / Game.php: plants charge dice x4 (x10 for both), stations 25 doubling per station owned.
+const OWNABLE = ['city', 'utility', 'station'];
+const owns = (s, owner, type) => BOARD.filter((t, i) => t.type === type && s.owners[i] === owner).length;
+
+// Clicking a tile on your own turn: at the airport it picks where to fly, otherwise it sells your own tile.
+function tileClick(i) {
+  const s = state;
+  if (!s || s.status !== 'playing' || s.players[s.turn]?.id !== me) return;
+  if (s.fly) { if (BOARD[i].type !== 'airport') net.send('fly', { tile: i }); return; }
+  trySell(i);
+}
+function trySell(i) {
+  const s = state, t = BOARD[i];
+  if (s.owners[i] !== me) return;
+  const v = sellValue(t, s.houses?.[i] ?? 0);
+  if (confirm(`Bán ${t.name} cho ngân hàng, nhận ${v}$?`)) net.send('sell', { tile: i });
+}
 
 fetch('board.json').then((r) => r.json()).then((b) => {
   BOARD = b;
@@ -56,7 +80,11 @@ fetch('board.json').then((r) => r.json()).then((b) => {
     d.querySelector('b').textContent = t.name;
     d.querySelector('.pic').textContent = t.img || '';
     d.querySelector('.price').textContent =
-      t.type === 'city' ? `${t.price}$ · thuê ${t.rent}$` : t.type === 'tax' ? `-${t.amount}$` : '';
+      t.type === 'city' ? `${t.price}$ · thuê ${t.rent}$` : t.type === 'tax' ? `-${t.amount}$`
+      : t.type === 'utility' ? `${t.price}$ · 🎲×4` : t.type === 'station' ? `${t.price}$ · thuê 25$` : '';
+    if (t.color) { d.style.boxShadow = `inset 0 6px 0 ${t.color}`; d.title = `Vùng ${t.group}`; }
+    d.onclick = () => tileClick(i);
+    d.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tileClick(i); } };
     $('#board').append(d);
   });
   if (state) render();
@@ -73,9 +101,14 @@ $('#joinForm').onsubmit = (e) => {
   localStorage.cotyphuIcon = icon;
   net.join(room, name, token, icon);
 };
-for (const [id, type] of [['#btnStart', 'start'], ['#btnRoll', 'roll'], ['#btnBuy', 'buy'], ['#btnBuild', 'build'], ['#btnEnd', 'end']]) {
+for (const [id, type] of [['#btnStart', 'start'], ['#btnRoll', 'roll'], ['#btnBuild', 'build'], ['#btnEnd', 'end']]) {
   $(id).onclick = () => net.send(type);
 }
+// One button: buy free land, or buy out a rival's land (set in render).
+let buyType = 'buy', buyAsk = '';
+$('#btnBuy').onclick = () => { if (buyType !== 'buyout' || confirm(buyAsk)) net.send(buyType); };
+$('#btnAccept').onclick = () => net.send('accept');
+$('#btnDecline').onclick = () => net.send('decline');
 $('#btnQuit').onclick = () => { if (confirm('Bạn chắc chắn muốn đầu hàng?')) net.send('surrender'); };
 
 function onJoined(id) {
@@ -92,6 +125,7 @@ function onState(s) {
   moneyFx(prev, s);
   cardFx(s);
   deadlineAt = s.status === 'playing' && s.endsIn != null ? performance.now() + s.endsIn : null;
+  offerAt = s.offer && s.offerIn != null ? performance.now() + s.offerIn : null;
   showTimer();
 }
 
@@ -99,12 +133,13 @@ function onState(s) {
 const afterWalk = (fn) => (walk || rollTimer ? setTimeout(() => afterWalk(fn), 150) : fn());
 
 // Auto end of turn: count down locally from the server's endsIn (no clock-skew issues).
-let deadlineAt = null;
+let deadlineAt = null, offerAt = null;
 const timerEl = Object.assign(document.createElement('p'), { id: 'timer' });
 $('#status').after(timerEl);
 function showTimer() {
-  const left = deadlineAt == null ? null : Math.max(0, Math.ceil((deadlineAt - performance.now()) / 1000));
-  const text = left == null ? '' : `⏳ Tự kết thúc lượt sau ${left}s`;
+  const secs = (at) => Math.max(0, Math.ceil((at - performance.now()) / 1000));
+  const text = offerAt != null ? `⏳ Còn ${secs(offerAt)}s để trả lời đề nghị mua lại`
+    : deadlineAt == null ? '' : `⏳ Tự kết thúc lượt sau ${secs(deadlineAt)}s`;
   if (timerEl.textContent !== text) timerEl.textContent = text;
 }
 setInterval(showTimer, 250);
@@ -140,9 +175,13 @@ function showCard(c) {
   const who = state.players.find((p) => p.id === c.id);
   const el = document.createElement('div');
   el.className = 'chance-card';
-  el.setAttribute('aria-hidden', 'true'); // the same text is already in the log
-  el.innerHTML = '<div class="inner"><div class="back">🎁<b>CƠ HỘI</b></div>'
+  el.setAttribute('aria-hidden', 'true'); // the same text is announced in the event box
+  el.innerHTML = '<div class="inner"><div class="back"><span></span><b></b></div>'
     + '<div class="front"><small></small><p></p><strong></strong></div></div>';
+  const chest = c.deck === 'chest';
+  el.querySelector('.back span').textContent = chest ? '🍀' : '🎁';
+  el.querySelector('.back b').textContent = chest ? 'KHÍ VẬN' : 'CƠ HỘI';
+  if (chest) el.classList.add('chest');
   el.querySelector('small').textContent = `${who?.icon ?? ''} ${who?.name ?? ''} rút được`;
   el.querySelector('p').textContent = c.text;
   const amt = el.querySelector('strong');
@@ -181,13 +220,14 @@ function render() {
   $('#roomCode').textContent = s.code;
   $('#status').textContent = s.status === 'waiting' ? `Đang chờ người chơi (${s.players.length}/6)…`
     : s.status === 'ended' ? `🏆 ${s.winner} thắng!`
+    : myTurn && s.fly ? '✈️ Bấm vào ô bạn muốn bay tới (không được mua hay xây ở ô đó)'
     : myTurn ? 'Đến lượt bạn!' : `Lượt của ${cur.name}`;
 
   $('#players').replaceChildren(...s.players.map((p, i) => {
     const li = document.createElement('li');
     li.className = (s.status === 'playing' && i === s.turn ? 'turn ' : '') + (p.alive ? '' : 'out');
     li.append(tokenEl(p), document.createElement('span'));
-    li.lastChild.textContent = `${p.name}${p.id === me ? ' (bạn)' : ''} — ${p.money}$${p.jail ? ' 🔒 trong tù' : ''}`;
+    li.lastChild.textContent = `${p.name}${p.id === me ? ' (bạn)' : ''} — ${p.money}$${p.jail ? ' 🔒 trong tù' : ''}${p.pass ? ' 🎫 thẻ miễn tù' : ''}`;
     return li;
   }));
 
@@ -195,7 +235,16 @@ function render() {
     const el = $('#tile' + i), owner = byId[s.owners[i]], h = s.houses?.[i] ?? 0;
     el.style.borderColor = owner ? owner.color : '';
     if (t.type === 'city') el.querySelector('.price').textContent =
-      `${h >= HOTEL ? '🏨' : '🏠'.repeat(h)} ${owner ? '' : t.price + '$ · '}thuê ${rentOf(t, h)}$`.trim();
+      `${h >= HOTEL ? '🏨' : '🏠'.repeat(h)} ${owner ? '' : t.price + '$ · '}thuê ${rentAt(s, i)}$${fullGroup(s, i) ? ' ×2' : ''}`.trim();
+    if (owner && t.type === 'utility') el.querySelector('.price').textContent = `thuê 🎲×${owns(s, owner.id, 'utility') > 1 ? 10 : 4}`;
+    if (owner && t.type === 'station') el.querySelector('.price').textContent = `thuê ${25 * 2 ** (owns(s, owner.id, 'station') - 1)}$`;
+    const flyTo = myTurn && s.fly && t.type !== 'airport', sellable = myTurn && !s.fly && s.owners[i] === me;
+    el.classList.toggle('mine', sellable || flyTo);
+    if (sellable || flyTo) {
+      el.tabIndex = 0; el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', `${flyTo ? 'Bay tới' : 'Bán'} ${t.name}`);
+    }
+    else { el.removeAttribute('tabindex'); el.removeAttribute('role'); el.removeAttribute('aria-label'); }
     el.querySelector('.tokens').replaceChildren(...s.players
       .filter((p) => (walk?.id === p.id ? walk.pos === i : p.alive && p.pos === i))
       .map((p) => {
@@ -208,17 +257,31 @@ function render() {
   const tile = cur && BOARD[cur.pos];
   $('#btnStart').hidden = s.status !== 'waiting';
   $('#btnStart').disabled = s.players[0]?.id !== me || s.players.length < 2;
-  $('#btnRoll').disabled = !(myTurn && s.phase === 'roll');
-  $('#btnBuy').disabled = !(myTurn && s.phase === 'act' && tile.type === 'city' && !s.owners[cur.pos] && cur.money >= tile.price);
+  const o = s.offer, waiting = !!o;
+  $('#offer').hidden = !o;
+  if (o) {
+    const what = `${byId[o.from]?.name} muốn mua lại ${BOARD[o.tile].name}`;
+    $('#offerText').textContent = o.to === me ? `${what} của bạn giá ${o.price}$. Bạn có đồng ý bán không?`
+      : `${what} của ${byId[o.to]?.name} giá ${o.price}$, đang chờ trả lời…`;
+  }
+  $('#btnAccept').hidden = $('#btnDecline').hidden = o?.to !== me;
+  $('#btnRoll').disabled = waiting || !(myTurn && (s.phase === 'roll' || (s.phase === 'act' && s.again)));
+  $('#btnRoll').textContent = myTurn && s.phase === 'act' && s.again ? '🎲 Gieo tiếp' : 'Gieo xúc xắc';
   const lvl = s.houses?.[cur?.pos] ?? 0;
+  const rival = tile?.type === 'city' && s.owners[cur.pos] && s.owners[cur.pos] !== cur.id;
+  buyType = rival ? 'buyout' : 'buy';
+  const price = rival ? buyoutPrice(tile, lvl) : tile?.price;
+  buyAsk = `Đề nghị ${byId[s.owners[cur?.pos]]?.name} bán ${tile?.name} cho bạn giá ${price}$?`;
+  $('#btnBuy').disabled = waiting || s.flown || !(myTurn && s.phase === 'act' && OWNABLE.includes(tile.type) && cur.money >= price
+    && (rival ? lvl < HOTEL && !s.built : !s.owners[cur.pos]));
+  $('#btnBuy').textContent = rival && lvl < HOTEL ? `Mua lại (${price}$)` : 'Mua';
   const canBuild = myTurn && s.phase === 'act' && tile.type === 'city' && s.owners[cur.pos] === me && !s.built
     && lvl < HOTEL && cur.money >= buildCost(tile, lvl);
-  $('#btnBuild').disabled = !canBuild;
+  $('#btnBuild').disabled = waiting || s.flown || !canBuild;
   $('#btnBuild').textContent = tile?.type !== 'city' || lvl >= HOTEL ? 'Xây nhà'
     : `${lvl >= 3 ? 'Xây khách sạn' : 'Xây nhà'} (${buildCost(tile, lvl)}$)`;
-  $('#btnEnd').disabled = !(myTurn && s.phase === 'act');
+  $('#btnEnd').disabled = waiting || !(myTurn && s.phase === 'act');
   $('#btnQuit').disabled = !(s.status === 'playing' && byId[me]?.alive);
-  $('#log').replaceChildren(...s.log.slice().reverse().map((m) => Object.assign(document.createElement('li'), { textContent: m })));
 }
 
 // Dice: when a new roll arrives (rolls counter changed), shake and flick random faces before showing the result.

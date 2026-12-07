@@ -22,11 +22,12 @@ const turnTimers = new Map();
 function armTimer(code) {
   clearTimeout(turnTimers.get(code));
   const g = rooms.get(code);
-  if (!g?.deadline) return turnTimers.delete(code);
+  const at = g ? game.nextTickAt(g) : Infinity;
+  if (at === Infinity) return turnTimers.delete(code);
   turnTimers.set(code, setTimeout(() => {
     const g2 = rooms.get(code);
     if (g2 && game.tick(g2)) { broadcast(code); armTimer(code); }
-  }, Math.max(0, g.deadline - Date.now()) + 50));
+  }, Math.max(0, at - Date.now()) + 50));
 }
 
 io.on('connection', (socket) => {
@@ -61,11 +62,11 @@ io.on('connection', (socket) => {
   });
 
   socket.on('action', (msg) => {
-    const { type } = msg || {};
+    const { type, tile } = msg || {};
     const { room, token } = socket.data;
     if (!room) return socket.emit('error_msg', 'Bạn chưa vào phòng');
     try {
-      game.act(rooms.get(room), token, type);
+      game.act(rooms.get(room), token, type, undefined, undefined, { tile });
       broadcast(room);
       armTimer(room);
     } catch (e) {

@@ -7,7 +7,7 @@ const net = {
     joinArgs = { room, name, token, icon };
     socket.emit('join', joinArgs);
   },
-  send(type) { socket.emit('action', { type }); },
+  send(type, extra) { socket.emit('action', { ...extra, type }); },
 };
 
 socket.on('joined', ({ id }) => onJoined(id));

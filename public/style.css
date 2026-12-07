@@ -25,13 +25,19 @@ button.danger { background: #b3362f; }
 .tile.start { background: #ffe9a8; }
 .tile.chance { background: #dbeafe; }
 .tile.tax { background: #fde2e1; }
-.tile.rest { background: #e2f5e6; }
+.tile.airport { background: #e0f2fe; }
+.tile.chest { background: #dcfce7; }
+.tile.utility { background: #fef9c3; }
+.tile.station { background: #f1f5f9; }
+.chance-card.chest .back { background: linear-gradient(135deg, #16a34a, #0d9488); }
 .tile.jail { background: #e5e1ee; }
+.tile.mine { cursor: pointer; }
+.tile.mine:hover, .tile.mine:focus-visible { outline: 3px dashed #b45309; outline-offset: -3px; }
 .tile.gotojail { background: #ffd8c2; }
 
-/* Event window: small card in the middle of the screen, hidden when there is nothing new. */
-#toasts { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 10;
-  width: min(360px, 86vw); padding: .8em; display: flex; flex-direction: column; gap: .4em;
+/* Event window: small card on the right of the screen, hidden when there is nothing new. */
+#toasts { position: fixed; top: 50%; right: 1em; transform: translateY(-50%); z-index: 10;
+  width: min(300px, 86vw); padding: .8em; display: flex; flex-direction: column; gap: .4em;
   background: rgba(31, 41, 55, .95); color: #fff; border: 3px solid #f5b301; border-radius: 12px;
   box-shadow: 0 10px 30px rgba(0,0,0,.4); pointer-events: none; }
 #toasts::before { content: "📢 Sự kiện"; font-weight: bold; color: #f5b301; }
@@ -42,6 +48,8 @@ button.danger { background: #b3362f; }
 @keyframes toastOut { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 
+#offer { margin: .6em 0; padding: .6em; background: #fef3c7; border: 2px solid #f5b301; border-radius: 8px; }
+#offer p { margin: 0 0 .4em; font-weight: bold; }
 #timer { margin: 0; color: #b45309; font-weight: bold; min-height: 1.2em; }
 
 /* Money change: number floating up beside the player, and a short colour flash on the row. */
@@ -111,7 +119,6 @@ button.danger { background: #b3362f; }
   0%, 100% { transform: rotate(-8deg) translateY(-3px); }
   50% { transform: rotate(8deg) translateY(3px); }
 }
-#log { font-size: .85em; color: #444; padding-left: 1.2em; }
 #msg { position: fixed; bottom: 1em; left: 50%; transform: translateX(-50%); background: #b3362f; color: #fff;
   padding: .5em 1em; border-radius: 6px; margin: 0; }
 #msg:empty { display: none; }

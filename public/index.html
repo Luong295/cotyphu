@@ -37,12 +37,12 @@
           <button id="btnEnd">Kết thúc lượt</button>
           <button id="btnQuit" class="danger">Đầu hàng</button>
         </div>
-        <ol id="log"></ol>
+        <div id="offer" role="alertdialog" aria-labelledby="offerText" hidden><p id="offerText"></p><div class="row"><button id="btnAccept">Đồng ý bán</button><button id="btnDecline" class="danger">Từ chối</button></div></div>
       </div>
     </div>
   </section>
   <p id="msg" role="alert"></p>
-  <div id="toasts" aria-hidden="true"></div>
+  <div id="toasts" role="log" aria-live="polite" aria-label="Sự kiện"></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="ui.js"></script>

@@ -3,44 +3,108 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cờ Tỷ Phú Online</title>
+  <title>Cờ Tỷ Phú Việt Nam — Business Tour</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <section id="lobby">
-    <h1>Cờ Tỷ Phú Online</h1>
-    <form id="joinForm">
-      <label>Tên của bạn <input id="name" maxlength="20" required autocomplete="nickname"></label>
-      <fieldset id="iconPick"><legend>Chọn biểu tượng</legend></fieldset>
-      <label>Mã phòng <input id="room" maxlength="6" required pattern="[A-Za-z0-9]{4,6}" title="4–6 chữ hoặc số"></label>
-      <div class="row">
-        <button type="button" id="newRoom">Tạo mã phòng mới</button>
-        <button type="submit">Vào phòng</button>
-      </div>
-    </form>
-    <p class="hint">Gửi mã phòng cho bạn bè để cùng chơi (2–6 người).</p>
+    <div class="lobby-card">
+      <div class="lobby-badge">🇻🇳 BUSINESS TOUR EDITION</div>
+      <h1>Cờ Tỷ Phú Việt Nam</h1>
+      <p class="subtitle">Bản đồ 32 ô · Nhịp độ nhanh · 2–4 người chơi &amp; Bot AI</p>
+      <form id="joinForm">
+        <label>Tên của bạn
+          <input id="name" maxlength="20" required autocomplete="nickname" placeholder="Nhập tên hiển thị...">
+        </label>
+        <fieldset id="iconPick"><legend>Chọn linh vật</legend></fieldset>
+        <label>Mã phòng (4–6 ký tự)
+          <div class="room-row">
+            <input id="room" maxlength="6" required pattern="[A-Za-z0-9]{4,6}" title="4–6 chữ hoặc số" placeholder="VD: VN2026">
+            <button type="button" id="newRoom" class="secondary">Tạo mã</button>
+          </div>
+        </label>
+        <button type="submit" class="primary full">Vào phòng chơi</button>
+      </form>
+    </div>
   </section>
 
   <section id="game" hidden>
-    <div id="board">
-      <div id="center">
-        <h2>Phòng <span id="roomCode"></span></h2>
-        <p id="status" role="status"></p>
-        <ul id="players"></ul>
-        <p id="dice" aria-live="polite"></p>
-        <div class="row">
-          <button id="btnStart">Bắt đầu ván</button>
-          <button id="btnRoll">Gieo xúc xắc</button>
-          <button id="btnBuy">Mua</button>
-          <button id="btnBuild">Xây nhà</button>
-          <button id="btnEnd">Kết thúc lượt</button>
-          <button id="btnQuit" class="danger">Đầu hàng</button>
-        </div>
-        <div id="offer" role="alertdialog" aria-labelledby="offerText" hidden><p id="offerText"></p><div class="row"><button id="btnAccept">Đồng ý bán</button><button id="btnDecline" class="danger">Từ chối</button></div></div>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand">🇻🇳 Cờ Tỷ Phú VN</span>
+        <span class="pill">Phòng: <strong id="roomCode"></strong></span>
+        <span class="pill" id="roundPill">Vòng <strong id="roundNum">1</strong></span>
+        <span class="pill inflation-pill" id="inflationBadge" hidden>🔥 Lạm phát ×1.5</span>
       </div>
-    </div>
+      <div class="topbar-right">
+        <button id="btnQuit" class="danger sm">Đầu hàng</button>
+      </div>
+    </header>
+
+    <main class="arena">
+      <aside class="hud-col" id="hudLeft"></aside>
+
+      <div id="boardWrap">
+        <div id="board">
+          <div id="center">
+            <div id="waitingPanel" class="center-box" hidden>
+              <h3>Phòng chờ (<span id="playerCount">0</span>/4)</h3>
+              <p class="hint">Thêm Bot AI hoặc gửi mã phòng cho bạn bè.</p>
+              <div class="row center-row">
+                <button id="btnAddBot" class="secondary">+ Thêm Bot AI</button>
+                <button id="btnRemoveBot" class="secondary">- Xóa Bot</button>
+                <button id="btnStart" class="primary">Bắt đầu ván</button>
+              </div>
+            </div>
+
+            <div id="playPanel" class="center-box" hidden>
+              <div id="statusBanner" role="status"></div>
+              <div id="timer"></div>
+
+              <div class="dice-stage">
+                <div id="dice" aria-live="polite"></div>
+                <div class="roll-actions">
+                  <button id="btnRoll" class="roll-btn">🎲 Tung xúc xắc</button>
+                  <button id="btnBail" class="warn" hidden>💸 Trả 500k thoát đảo</button>
+                  <button id="btnUsePass" class="secondary" hidden>🎫 Dùng thẻ thoát đảo</button>
+                </div>
+              </div>
+
+              <div class="log-box">
+                <div class="log-title">📜 Lịch sử hành động</div>
+                <ul id="actionLog"></ul>
+              </div>
+            </div>
+
+            <div id="winPanel" class="center-box win-box" hidden>
+              <div class="trophy">🏆</div>
+              <h2 id="winTitle"></h2>
+              <p id="winReason"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="hud-col" id="hudRight"></aside>
+    </main>
   </section>
+
+  <!-- Interactive Action Modal (Buy/Build, Buyout, Debt Settle) -->
+  <div id="modalBackdrop" class="modal-backdrop" hidden>
+    <div id="modalBox" class="modal-box" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="modalTitle"></h3>
+        <span id="modalBadge" class="modal-badge"></span>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Tile Hover Tooltip -->
+  <div id="tileTooltip" class="tile-tooltip" hidden></div>
+
   <p id="msg" role="alert"></p>
   <div id="toasts" role="log" aria-live="polite" aria-label="Sự kiện"></div>
 

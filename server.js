@@ -62,11 +62,15 @@ io.on('connection', (socket) => {
   });
 
   socket.on('action', (msg) => {
-    const { type, tile } = msg || {};
+    const { type, tile, houses } = msg || {};
     const { room, token } = socket.data;
     if (!room) return socket.emit('error_msg', 'Bạn chưa vào phòng');
+    const g = rooms.get(room);
+    if (!g) return socket.emit('error_msg', 'Phòng không tồn tại');
     try {
-      game.act(rooms.get(room), token, type, undefined, undefined, { tile });
+      if (type === 'add_bot') game.addBot(g, token);
+      else if (type === 'remove_bot') game.removeBot(g, token);
+      else game.act(g, token, type, undefined, undefined, { tile, houses });
       broadcast(room);
       armTimer(room);
     } catch (e) {

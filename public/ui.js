@@ -1,15 +1,13 @@
-// UI shared by both versions; net.js provides `net.join(room, name, token)` and `net.send(type)`,
-// and calls onJoined(playerId), onState(state), showError(msg).
 const $ = (s) => document.querySelector(s);
 let BOARD = [], state = null, me = null;
 
-const token = localStorage.cotyphuToken ||= Array.from(crypto.getRandomValues(new Uint8Array(16)),
-  (b) => b.toString(16).padStart(2, '0')).join('');
+const token = localStorage.cotyphuToken ||= Array.from(
+  crypto.getRandomValues(new Uint8Array(16)),
+  (b) => b.toString(16).padStart(2, '0')
+).join('');
 $('#name').value = localStorage.cotyphuName || '';
 
-// Keep in sync with ICONS in game.js / Game.php (the server rejects anything else).
 const ICONS = ['🐉', '🐯', '🐼', '🦄', '🐃', '🛵', '🚀', '⛵', '🌸', '⚽', '🎸', '🍜'];
-// A saved icon may no longer be in the list; something must always be checked or joining fails.
 const savedIcon = ICONS.includes(localStorage.cotyphuIcon) ? localStorage.cotyphuIcon : ICONS[0];
 $('#iconPick').append(...ICONS.map((ic) => {
   const l = document.createElement('label');
@@ -19,7 +17,87 @@ $('#iconPick').append(...ICONS.map((ic) => {
   return l;
 }));
 
-// Player token: their icon on their colour.
+const fmt = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
+const fmtShort = (n) => {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return `${n}`;
+};
+
+// Rule helpers mirrored for UI previews
+const HOTEL_LEVEL = 4;
+const RESORT_LEVEL = 5;
+const INFLATION_ROUND = 25;
+const getUpgradeStepCost = (t, fromLevel) => (fromLevel >= HOTEL_LEVEL - 1 ? Math.round(t.houseCost * 1.5) : t.houseCost);
+const getBuildCost = (t, cur, target) => {
+  let s = 0;
+  for (let l = cur; l < target; l++) s += getUpgradeStepCost(t, l);
+  return s;
+};
+const getInvested = (t, lvl = 0) => {
+  let s = t.price || 0;
+  if (t.type === 'city') for (let l = 0; l < lvl; l++) s += getUpgradeStepCost(t, l);
+  return s;
+};
+const getBuyoutPrice = (t, lvl = 0) => getInvested(t, lvl) * 2;
+const getSellHouseVal = (t, lvl) => Math.floor(getUpgradeStepCost(t, lvl - 1) * 0.5);
+const getSellTileVal = (t, lvl = 0) => Math.floor(getInvested(t, lvl) * 0.5);
+
+const colorGroups = () => {
+  const map = {};
+  BOARD.forEach((t, i) => { if (t.type === 'city' && t.group) (map[t.group] ??= []).push(i); });
+  return map;
+};
+const completedGroupsCount = (s, pid) => {
+  const map = colorGroups();
+  return Object.values(map).filter((idxs) => idxs.every((i) => s.owners[i] === pid)).length;
+};
+const scenicCount = (s, pid) => BOARD.filter((t, i) => t.type === 'scenic' && s.owners[i] === pid).length;
+const sideMonopolyCount = (s, pid) => [0, 1, 2, 3].filter((side) => {
+  for (let i = side * 8 + 1; i <= side * 8 + 7; i++) {
+    if ((BOARD[i].type === 'city' || BOARD[i].type === 'scenic') && s.owners[i] !== pid) return false;
+  }
+  return true;
+}).length;
+
+const hasGroupMonopoly = (s, pid, grp) => {
+  if (!pid || !grp) return false;
+  return BOARD.every((t, i) => t.type !== 'city' || t.group !== grp || s.owners[i] === pid);
+};
+
+const getRentAt = (s, i) => {
+  const ownerId = s.owners[i];
+  if (!ownerId) return 0;
+  const t = BOARD[i];
+  let rent = 0;
+  if (t.type === 'city') {
+    rent = t.rents[s.houses[i] || 0] ?? t.rents[0];
+    if (hasGroupMonopoly(s, ownerId, t.group)) rent *= 2;
+  } else if (t.type === 'scenic') {
+    rent = t.rents[Math.max(0, scenicCount(s, ownerId) - 1)] ?? t.rents[0];
+  }
+  if (s.festivalTile === i) rent *= 2;
+  if (s.tileRentMod?.[i]) rent *= s.tileRentMod[i];
+  if (s.round > INFLATION_ROUND) rent *= 1.5;
+  return Math.round(rent);
+};
+
+const getNetWorth = (s, p) => {
+  let total = p.money;
+  BOARD.forEach((t, i) => {
+    if (s.owners[i] === p.id) total += getInvested(t, s.houses[i] || 0);
+  });
+  return total;
+};
+
+let S = 8;
+function cell(i) {
+  if (i <= S) return [1, i + 1];
+  if (i <= 2 * S) return [i - S + 1, S + 1];
+  if (i <= 3 * S) return [S + 1, 3 * S - i + 1];
+  return [4 * S - i + 1, 1];
+}
+
 function tokenEl(p) {
   const d = document.createElement('span');
   d.className = 'token';
@@ -29,67 +107,109 @@ function tokenEl(p) {
   return d;
 }
 
-// Tile i -> [row, col] on a square ring of side S+1 cells (S = tiles per side), clockwise from top-left.
-let S = 5;
-function cell(i) {
-  if (i <= S) return [1, i + 1];
-  if (i <= 2 * S) return [i - S + 1, S + 1];
-  if (i <= 3 * S) return [S + 1, 3 * S - i + 1];
-  return [4 * S - i + 1, 1];
-}
-// Keep in sync with buildCost/rentOf/sellValue/buyoutPrice/fullGroup in game.js / Game.php.
-const HOTEL = 4; // building level: 0-3 houses, 4 = hotel
-const buildCost = (t, h) => (h >= 3 ? t.price : Math.floor(t.price / 2));
-const rentOf = (t, h) => t.rent * (h >= HOTEL ? 6 : 1 + h);
-const invested = (t, h) => { let s = t.price; for (let l = 0; l < h; l++) s += buildCost(t, l); return s; };
-const sellValue = (t, h) => Math.floor(invested(t, h) / 2);
-const buyoutPrice = (t, h) => Math.floor(invested(t, h) * 1.5);
-const fullGroup = (s, i) => !!s.owners[i] && !!BOARD[i].group
-  && BOARD.every((t, j) => t.group !== BOARD[i].group || s.owners[j] === s.owners[i]);
-const rentAt = (s, i) => rentOf(BOARD[i], s.houses?.[i] ?? 0) * (fullGroup(s, i) ? 2 : 1);
-
-// Keep in sync with game.js / Game.php: plants charge dice x4 (x10 for both), stations 25 doubling per station owned.
-const OWNABLE = ['city', 'utility', 'station'];
-const owns = (s, owner, type) => BOARD.filter((t, i) => t.type === type && s.owners[i] === owner).length;
-
-// Clicking a tile on your own turn: at the airport it picks where to fly, otherwise it sells your own tile.
-function tileClick(i) {
-  const s = state;
-  if (!s || s.status !== 'playing' || s.players[s.turn]?.id !== me) return;
-  if (s.fly) { if (BOARD[i].type !== 'airport') net.send('fly', { tile: i }); return; }
-  trySell(i);
-}
-function trySell(i) {
-  const s = state, t = BOARD[i];
-  if (s.owners[i] !== me) return;
-  const v = sellValue(t, s.houses?.[i] ?? 0);
-  if (confirm(`Bán ${t.name} cho ngân hàng, nhận ${v}$?`)) net.send('sell', { tile: i });
-}
-
+// Load 32-tile Vietnam board
 fetch('board.json').then((r) => r.json()).then((b) => {
   BOARD = b;
   S = b.length / 4;
-  $('#board').style.gridTemplate = `repeat(${S + 1}, 1fr) / repeat(${S + 1}, 1fr)`;
-  $('#center').style.gridArea = `2 / 2 / ${S + 1} / ${S + 1}`;
   b.forEach((t, i) => {
     const d = document.createElement('div');
-    d.className = 'tile ' + t.type;
+    const isCorner = i % S === 0;
+    d.className = `tile ${t.type}${isCorner ? ' corner' : ''}`;
     d.id = 'tile' + i;
     [d.style.gridRow, d.style.gridColumn] = cell(i);
-    d.innerHTML = '<b></b><span class="pic" aria-hidden="true"></span><span class="price"></span><div class="tokens"></div>';
-    d.querySelector('b').textContent = t.name;
-    d.querySelector('.pic').textContent = t.img || '';
-    d.querySelector('.price').textContent =
-      t.type === 'city' ? `${t.price}$ · thuê ${t.rent}$` : t.type === 'tax' ? `-${t.amount}$`
-      : t.type === 'utility' ? `${t.price}$ · 🎲×4` : t.type === 'station' ? `${t.price}$ · thuê 25$` : '';
-    if (t.color) { d.style.boxShadow = `inset 0 6px 0 ${t.color}`; d.title = `Vùng ${t.group}`; }
-    d.onclick = () => tileClick(i);
-    d.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tileClick(i); } };
+    d.innerHTML = `${t.color ? `<div class="tile-bar" style="background:${t.color}"></div>` : ''}`
+      + `<div class="tile-name"></div>`
+      + `<div class="tile-pic" aria-hidden="true"></div>`
+      + `<div class="tile-houses"></div>`
+      + `<div class="tile-price"></div>`
+      + `<div class="tokens"></div>`;
+    d.querySelector('.tile-name').textContent = t.name;
+    d.querySelector('.tile-pic').textContent = t.img || '';
+    d.onclick = () => onTileClick(i);
+    d.onmouseenter = (e) => onTileHover(i, e);
+    d.onmousemove = (e) => moveTooltip(e);
+    d.onmouseleave = () => onTileLeave();
     $('#board').append(d);
   });
   if (state) render();
 });
 
+// Hover highlight group + tooltip
+function onTileHover(i, e) {
+  const t = BOARD[i];
+  if (t.group) {
+    BOARD.forEach((other, idx) => {
+      if (other.group === t.group) $('#tile' + idx)?.classList.add('group-highlight');
+    });
+  }
+  showTooltip(i, e);
+}
+function onTileLeave() {
+  document.querySelectorAll('.tile.group-highlight').forEach((el) => el.classList.remove('group-highlight'));
+  $('#tileTooltip').hidden = true;
+}
+function showTooltip(i, e) {
+  const t = BOARD[i], s = state, tt = $('#tileTooltip');
+  let html = `<div class="tt-title">${t.img || ''} ${t.name}</div>`;
+  if (t.type === 'city') {
+    const curLvl = s?.houses?.[i] ?? 0;
+    const owner = s?.owners?.[i] ? s.players.find((p) => p.id === s.owners[i]) : null;
+    html += `<div style="color:#94a3b8;margin-bottom:4px">Nhóm: ${t.group} · Giá đất: ${fmt(t.price)}</div>`;
+    if (owner) html += `<div style="margin-bottom:4px">Chủ: <strong style="color:${owner.color}">${owner.name}</strong></div>`;
+    html += `<div class="tt-grid">`;
+    ['Đất trống', '1 Nhà', '2 Nhà', '3 Nhà', 'Khách sạn', 'Resort (Cấp 5)'].forEach((lbl, lvl) => {
+      const cls = owner && curLvl === lvl ? 'hl' : '';
+      html += `<span class="${cls}">${lbl}</span><span class="${cls}">${fmt(t.rents[lvl])}</span>`;
+    });
+    html += `</div>`;
+    if (owner && curLvl < RESORT_LEVEL) {
+      html += `<div style="margin-top:5px;color:#fbbf24">Mua lại (2×): ${fmt(getBuyoutPrice(t, curLvl))}</div>`;
+    } else if (owner && curLvl === RESORT_LEVEL) {
+      html += `<div style="margin-top:5px;color:#34d399">🛡️ Cấp 5 miễn nhiễm Mua lại</div>`;
+    }
+  } else if (t.type === 'scenic') {
+    const owner = s?.owners?.[i] ? s.players.find((p) => p.id === s.owners[i]) : null;
+    html += `<div style="color:#94a3b8;margin-bottom:4px">Danh Thắng · Giá mua: ${fmt(t.price)}</div>`;
+    if (owner) html += `<div style="margin-bottom:4px">Chủ: <strong style="color:${owner.color}">${owner.name}</strong></div>`;
+    html += `<div class="tt-grid">`;
+    t.rents.forEach((r, idx) => {
+      html += `<span>Sở hữu ${idx + 1} ô</span><span>${fmt(r)}</span>`;
+    });
+    html += `</div>`;
+  } else {
+    html += `<div style="color:#cbd5e1">${t.desc || ''}</div>`;
+  }
+  tt.innerHTML = html;
+  tt.hidden = false;
+  moveTooltip(e);
+}
+function moveTooltip(e) {
+  const tt = $('#tileTooltip');
+  if (tt.hidden) return;
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+  const x = Math.min(vw - tt.offsetWidth - 10, e.clientX + 14);
+  const y = Math.min(vh - tt.offsetHeight - 10, e.clientY + 14);
+  tt.style.left = `${Math.max(8, x)}px`;
+  tt.style.top = `${Math.max(8, y)}px`;
+}
+
+function onTileClick(i) {
+  const s = state;
+  if (!s || s.status !== 'playing') return;
+  const cur = s.players[s.turn];
+  if (cur?.id !== me) return;
+
+  if (s.fsm === 'ROLL_DICE' && cur.pendingWorldTour && i !== cur.pos) {
+    net.send('fly_to', { tile: i });
+    return;
+  }
+  if (s.fsm === 'TILE_ACTION' && s.pendingAction === 'FESTIVAL_PICK' && s.owners[i] === me) {
+    net.send('pick_festival', { tile: i });
+  }
+}
+
+// Lobby & Controls
 $('#newRoom').onclick = () => {
   $('#room').value = Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0');
 };
@@ -101,14 +221,12 @@ $('#joinForm').onsubmit = (e) => {
   localStorage.cotyphuIcon = icon;
   net.join(room, name, token, icon);
 };
-for (const [id, type] of [['#btnStart', 'start'], ['#btnRoll', 'roll'], ['#btnBuild', 'build'], ['#btnEnd', 'end']]) {
-  $(id).onclick = () => net.send(type);
-}
-// One button: buy free land, or buy out a rival's land (set in render).
-let buyType = 'buy', buyAsk = '';
-$('#btnBuy').onclick = () => { if (buyType !== 'buyout' || confirm(buyAsk)) net.send(buyType); };
-$('#btnAccept').onclick = () => net.send('accept');
-$('#btnDecline').onclick = () => net.send('decline');
+$('#btnAddBot').onclick = () => net.send('add_bot');
+$('#btnRemoveBot').onclick = () => net.send('remove_bot');
+$('#btnStart').onclick = () => net.send('start');
+$('#btnRoll').onclick = () => net.send('roll');
+$('#btnBail').onclick = () => net.send('pay_bail');
+$('#btnUsePass').onclick = () => net.send('use_pass');
 $('#btnQuit').onclick = () => { if (confirm('Bạn chắc chắn muốn đầu hàng?')) net.send('surrender'); };
 
 function onJoined(id) {
@@ -125,26 +243,335 @@ function onState(s) {
   moneyFx(prev, s);
   cardFx(s);
   deadlineAt = s.status === 'playing' && s.endsIn != null ? performance.now() + s.endsIn : null;
-  offerAt = s.offer && s.offerIn != null ? performance.now() + s.offerIn : null;
   showTimer();
 }
 
-// Effects wait for the dice and the token walk to finish, so they show when the token arrives.
-const afterWalk = (fn) => (walk || rollTimer ? setTimeout(() => afterWalk(fn), 150) : fn());
+const afterWalk = (fn) => (walk || rollTimer ? setTimeout(() => afterWalk(fn), 140) : fn());
 
-// Auto end of turn: count down locally from the server's endsIn (no clock-skew issues).
-let deadlineAt = null, offerAt = null;
-const timerEl = Object.assign(document.createElement('p'), { id: 'timer' });
-$('#status').after(timerEl);
+let deadlineAt = null;
 function showTimer() {
-  const secs = (at) => Math.max(0, Math.ceil((at - performance.now()) / 1000));
-  const text = offerAt != null ? `⏳ Còn ${secs(offerAt)}s để trả lời đề nghị mua lại`
-    : deadlineAt == null ? '' : `⏳ Tự kết thúc lượt sau ${secs(deadlineAt)}s`;
-  if (timerEl.textContent !== text) timerEl.textContent = text;
+  const el = $('#timer');
+  if (!el) return;
+  if (deadlineAt == null || state?.status !== 'playing') { el.textContent = ''; return; }
+  const secs = Math.max(0, Math.ceil((deadlineAt - performance.now()) / 1000));
+  el.textContent = `⏳ Tự xử lý sau ${secs}s`;
 }
 setInterval(showTimer, 250);
 
-// +/- money: a number floats up next to every player whose money changed.
+// HUD & Board Render
+function render() {
+  const s = state;
+  const cur = s.players[s.turn];
+  const myTurn = s.status === 'playing' && cur?.id === me;
+  const byId = Object.fromEntries(s.players.map((p) => [p.id, p]));
+
+  renderDice(s);
+
+  $('#roomCode').textContent = s.code;
+  $('#roundNum').textContent = s.round || 1;
+  $('#inflationBadge').hidden = (s.round || 1) <= INFLATION_ROUND;
+
+  // Center Panels
+  $('#waitingPanel').hidden = s.status !== 'waiting';
+  $('#playPanel').hidden = s.status !== 'playing';
+  $('#winPanel').hidden = s.status !== 'ended';
+
+  if (s.status === 'waiting') {
+    const isHost = s.players[0]?.id === me;
+    $('#playerCount').textContent = s.players.length;
+    $('#btnAddBot').disabled = !isHost || s.players.length >= 4;
+    $('#btnRemoveBot').disabled = !isHost || !s.players.some((p) => p.isBot);
+    $('#btnStart').disabled = !isHost || s.players.length < 2;
+  }
+
+  if (s.status === 'ended') {
+    $('#winTitle').textContent = `${s.winner} Chiến Thắng!`;
+    $('#winReason').textContent = s.winReason || '';
+  }
+
+  // Player HUD Cards (split left & right)
+  const hudCards = s.players.map((p, i) => {
+    const card = document.createElement('div');
+    card.className = `hud-card${s.status === 'playing' && i === s.turn ? ' active' : ''}${p.alive ? '' : ' out'}`;
+    card.style.setProperty('--pcolor', p.color);
+    card.dataset.pid = p.id;
+    const grpN = completedGroupsCount(s, p.id);
+    const scnN = scenicCount(s, p.id);
+    const sideN = sideMonopolyCount(s, p.id);
+    const netW = getNetWorth(s, p);
+    card.innerHTML = `
+      <div class="hud-head">
+        <div class="hud-avatar" style="background:${p.color}">${p.icon}</div>
+        <div style="min-width:0">
+          <div class="hud-name">${p.name}${p.id === me ? ' (Bạn)' : ''}</div>
+          <div class="hud-sub">${p.isBot ? '🤖 Bot AI' : '👤 Người chơi'}${!p.alive ? ' · Phá sản' : ''}</div>
+        </div>
+      </div>
+      <div class="hud-money">${fmt(p.money)}</div>
+      <div class="hud-net">Tài sản ròng: ${fmt(netW)}</div>
+      <div class="hud-progress">
+        <span class="prog-chip${grpN >= 2 ? ' hot' : ''}">Bộ màu: ${grpN}/3</span>
+        <span class="prog-chip${scnN >= 3 ? ' hot' : ''}">Danh thắng: ${scnN}/4</span>
+        <span class="prog-chip${sideN >= 1 ? ' hot' : ''}">Cạnh: ${sideN}/1</span>
+      </div>
+      <div class="hud-badges">
+        ${p.island ? `<span class="badge-tag">🏝️ Đảo Hoang (${p.island})</span>` : ''}
+        ${p.pass ? `<span class="badge-tag">🎫 Thẻ thoát đảo ×${p.pass}</span>` : ''}
+        ${p.pendingWorldTour ? `<span class="badge-tag">✈️ Sẵn sàng bay</span>` : ''}
+      </div>
+      ${!p.alive ? `<div class="bankrupt-stamp">BANKRUPT</div>` : ''}`;
+    return card;
+  });
+  $('#hudLeft').replaceChildren(...hudCards.filter((_, i) => i % 2 === 0));
+  $('#hudRight').replaceChildren(...hudCards.filter((_, i) => i % 2 === 1));
+
+  // Status Banner & Roll Controls
+  if (s.status === 'playing') {
+    let banner = myTurn ? '🎯 Đến lượt bạn!' : `⏳ Lượt của ${cur?.name}`;
+    if (myTurn && s.fsm === 'ROLL_DICE') {
+      if (cur.pendingWorldTour) banner = '✈️ Bấm vào ô bất kỳ để bay (100k) hoặc Tung xúc xắc!';
+      else if (cur.island > 0) banner = `🏝️ Đang ở Đảo Hoang (còn ${cur.island} lượt) — Đổ đôi hoặc trả 500k`;
+      else if (s.again) banner = '🎲 Đổ đôi! Hãy tung thêm 1 lượt';
+    } else if (myTurn && s.fsm === 'TILE_ACTION' && s.pendingAction === 'FESTIVAL_PICK') {
+      banner = '🎉 Bấm trực tiếp vào 1 ô đất của bạn trên bàn cờ để ×2 tiền thuê!';
+    }
+    $('#statusBanner').textContent = banner;
+
+    const canRoll = myTurn && s.fsm === 'ROLL_DICE';
+    $('#btnRoll').disabled = !canRoll;
+    $('#btnRoll').textContent = s.again ? '🎲 Tung lại (Đổ đôi!)' : '🎲 Tung xúc xắc';
+    $('#btnBail').hidden = !(canRoll && cur.island > 0);
+    $('#btnBail').disabled = !(canRoll && cur.island > 0 && cur.money >= 500_000);
+    $('#btnUsePass').hidden = !(canRoll && cur.island > 0 && cur.pass > 0);
+  }
+
+  $('#btnQuit').disabled = !(s.status === 'playing' && byId[me]?.alive);
+
+  // Action Log (newest at top)
+  $('#actionLog').replaceChildren(...[...s.log].reverse().map((line) => {
+    const li = document.createElement('li');
+    li.textContent = line;
+    return li;
+  }));
+
+  // Board Tiles
+  BOARD.forEach((t, i) => {
+    const el = $('#tile' + i);
+    if (!el) return;
+    const owner = byId[s.owners[i]];
+    const h = s.houses?.[i] ?? 0;
+
+    el.style.borderColor = owner ? owner.color : '';
+    el.classList.toggle('festival-active', s.festivalTile === i);
+
+    const oldBadge = el.querySelector('.festival-badge');
+    if (s.festivalTile === i && !oldBadge) {
+      el.insertAdjacentHTML('beforeend', '<span class="festival-badge">🎉 ×2</span>');
+    } else if (s.festivalTile !== i && oldBadge) {
+      oldBadge.remove();
+    }
+
+    const housesEl = el.querySelector('.tile-houses');
+    if (t.type === 'city' && owner) {
+      housesEl.textContent = h === 0 ? '' : h <= 3 ? '🏠'.repeat(h) : h === 4 ? '🏨' : '🏝️';
+    } else {
+      housesEl.textContent = '';
+    }
+
+    const priceEl = el.querySelector('.tile-price');
+    priceEl.classList.toggle('owned', Boolean(owner));
+    priceEl.style.background = owner ? owner.color : '';
+    if (t.type === 'city' || t.type === 'scenic') {
+      priceEl.textContent = owner ? `${fmtShort(getRentAt(s, i))}` : fmtShort(t.price);
+    } else if (t.type === 'tax') {
+      priceEl.textContent = '10%/150k';
+    } else if (t.type === 'worldtour') {
+      priceEl.textContent = '100k';
+    } else {
+      priceEl.textContent = '';
+    }
+
+    const canPickFly = myTurn && s.fsm === 'ROLL_DICE' && cur.pendingWorldTour && i !== cur.pos;
+    const canPickFest = myTurn && s.fsm === 'TILE_ACTION' && s.pendingAction === 'FESTIVAL_PICK' && s.owners[i] === me;
+    el.classList.toggle('pickable', Boolean(canPickFly || canPickFest));
+
+    el.querySelector('.tokens').replaceChildren(...s.players
+      .filter((p) => (walk?.id === p.id ? walk.pos === i : p.alive && p.pos === i))
+      .map((p) => {
+        const tok = tokenEl(p);
+        if (walk?.id === p.id) tok.classList.add('hop');
+        return tok;
+      }));
+  });
+
+  // Action Modals (delayed until walk finishes)
+  if (myTurn && s.fsm === 'TILE_ACTION' && ['BUY_OR_BUILD', 'BUYOUT', 'DEBT_SETTLE'].includes(s.pendingAction)) {
+    afterWalk(() => renderActionModal());
+  } else {
+    $('#modalBackdrop').hidden = true;
+  }
+}
+
+let selectedHouses = 0;
+function renderActionModal() {
+  const s = state;
+  if (!s || s.status !== 'playing') return;
+  const cur = s.players[s.turn];
+  if (cur?.id !== me || s.fsm !== 'TILE_ACTION') { $('#modalBackdrop').hidden = true; return; }
+
+  const backdrop = $('#modalBackdrop');
+  const title = $('#modalTitle');
+  const badge = $('#modalBadge');
+  const body = $('#modalBody');
+  const footer = $('#modalFooter');
+
+  if (s.pendingAction === 'BUY_OR_BUILD') {
+    const idx = cur.pos, t = BOARD[idx], owner = s.owners[idx], lvl = s.houses[idx] || 0;
+    backdrop.hidden = false;
+
+    if (!owner) {
+      title.textContent = `${t.img} Mua ${t.name}`;
+      badge.textContent = t.group || 'Bất động sản';
+      badge.style.background = t.color || '#334155';
+
+      if (t.type === 'scenic') {
+        body.innerHTML = `<p>Giá mua Danh Thắng: <strong>${fmt(t.price)}</strong></p>
+          <p>Tiền thuê cơ bản: <strong>${fmt(t.rents[0])}</strong> (tăng mạnh khi sở hữu 2–4 Danh Thắng)</p>`;
+        footer.innerHTML = `<button class="secondary" id="mSkip">Bỏ qua</button>
+          <button id="mConfirm">Mua ngay (${fmt(t.price)})</button>`;
+        $('#mSkip').onclick = () => net.send('skip_action');
+        $('#mConfirm').onclick = () => net.send('buy_build', { houses: 0 });
+        return;
+      }
+
+      // City: buy + 0..3 houses
+      selectedHouses = 0;
+      const renderPicker = () => {
+        const total = t.price + (selectedHouses > 0 ? getBuildCost(t, 0, selectedHouses) : 0);
+        body.innerHTML = `
+          <div>Giá đất gốc: <strong>${fmt(t.price)}</strong> · Tiền xây mỗi nhà: <strong>${fmt(t.houseCost)}</strong></div>
+          <div>Chọn số nhà xây ngay (tối đa 3):</div>
+          <div class="house-picker">
+            ${[0, 1, 2, 3].map((h) => {
+              const cost = t.price + (h > 0 ? getBuildCost(t, 0, h) : 0);
+              const dis = cur.money < cost ? 'disabled' : '';
+              const sel = selectedHouses === h ? 'selected' : '';
+              return `<button type="button" class="house-opt ${sel}" data-h="${h}" ${dis}>
+                ${h === 0 ? 'Đất trống' : '🏠'.repeat(h)}
+                <small>${fmtShort(cost)}</small>
+              </button>`;
+            }).join('')}
+          </div>
+          <div>Tiền thuê sau khi mua: <strong style="color:#34d399">${fmt(t.rents[selectedHouses])}</strong></div>
+          <div>Tổng thanh toán: <strong style="color:#fbbf24">${fmt(total)}</strong></div>`;
+        body.querySelectorAll('.house-opt').forEach((btn) => {
+          btn.onclick = () => { selectedHouses = Number(btn.dataset.h); renderPicker(); };
+        });
+        footer.innerHTML = `<button class="secondary" id="mSkip">Bỏ qua</button>
+          <button id="mConfirm">Xác nhận (${fmt(total)})</button>`;
+        $('#mSkip').onclick = () => net.send('skip_action');
+        $('#mConfirm').onclick = () => net.send('buy_build', { houses: selectedHouses });
+      };
+      renderPicker();
+      return;
+    }
+
+    // Upgrade own city
+    title.textContent = `${t.img} Nâng cấp ${t.name}`;
+    badge.textContent = `Cấp hiện tại: ${lvl}`;
+    badge.style.background = t.color || '#334155';
+
+    if (lvl < 3) {
+      const maxAdd = 3 - lvl;
+      selectedHouses = 1;
+      const renderUp = () => {
+        const cost = getBuildCost(t, lvl, lvl + selectedHouses);
+        body.innerHTML = `
+          <div>Chọn số nhà xây thêm:</div>
+          <div class="house-picker">
+            ${Array.from({ length: maxAdd }, (_, k) => k + 1).map((add) => {
+              const c = getBuildCost(t, lvl, lvl + add);
+              const dis = cur.money < c ? 'disabled' : '';
+              const sel = selectedHouses === add ? 'selected' : '';
+              return `<button type="button" class="house-opt ${sel}" data-h="${add}" ${dis}>
+                +${add} 🏠<small>${fmtShort(c)}</small>
+              </button>`;
+            }).join('')}
+          </div>
+          <div>Tiền thuê mới: <strong style="color:#34d399">${fmt(t.rents[lvl + selectedHouses])}</strong></div>`;
+        body.querySelectorAll('.house-opt').forEach((btn) => {
+          btn.onclick = () => { selectedHouses = Number(btn.dataset.h); renderUp(); };
+        });
+        footer.innerHTML = `<button class="secondary" id="mSkip">Không xây</button>
+          <button id="mConfirm">Xây (${fmt(cost)})</button>`;
+        $('#mSkip').onclick = () => net.send('skip_action');
+        $('#mConfirm').onclick = () => net.send('buy_build', { houses: selectedHouses });
+      };
+      renderUp();
+      return;
+    }
+
+    const nextLvl = lvl + 1;
+    const cost = getBuildCost(t, lvl, nextLvl);
+    const nextLabel = nextLvl === 4 ? '🏨 Khách sạn (Cấp 4)' : '🏝️ Khu nghỉ dưỡng (Cấp 5 — Miễn nhiễm Buyout)';
+    body.innerHTML = `<p>Nâng cấp lên <strong>${nextLabel}</strong></p>
+      <p>Chi phí: <strong>${fmt(cost)}</strong> · Tiền thuê mới: <strong style="color:#34d399">${fmt(t.rents[nextLvl])}</strong></p>`;
+    footer.innerHTML = `<button class="secondary" id="mSkip">Bỏ qua</button>
+      <button id="mConfirm">Nâng cấp (${fmt(cost)})</button>`;
+    $('#mSkip').onclick = () => net.send('skip_action');
+    $('#mConfirm').onclick = () => net.send('buy_build', { houses: 1 });
+    return;
+  }
+
+  if (s.pendingAction === 'BUYOUT') {
+    const idx = cur.pos, t = BOARD[idx], lvl = s.houses[idx] || 0;
+    const owner = s.players.find((p) => p.id === s.owners[idx]);
+    const price = getBuyoutPrice(t, lvl);
+    backdrop.hidden = false;
+    title.textContent = `🤝 Mua lại ${t.name}`;
+    badge.textContent = 'Hostile Buyout 2×';
+    badge.style.background = '#d97706';
+    body.innerHTML = `
+      <p>Chủ hiện tại: <strong style="color:${owner?.color}">${owner?.name}</strong> (Cấp ${lvl})</p>
+      <p>Giá mua lại (2× giá trị): <strong style="color:#fbbf24">${fmt(price)}</strong></p>
+      <p>Tiền thuê hiện tại của ô: <strong style="color:#34d399">${fmt(getRentAt(s, idx))}</strong></p>`;
+    footer.innerHTML = `<button class="secondary" id="mSkip">Không mua</button>
+      <button class="warn" id="mBuyout">Mua lại ngay (${fmt(price)})</button>`;
+    $('#mSkip').onclick = () => net.send('skip_action');
+    $('#mBuyout').onclick = () => net.send('buyout');
+    return;
+  }
+
+  if (s.pendingAction === 'DEBT_SETTLE') {
+    backdrop.hidden = false;
+    title.textContent = '⚠️ Bán tài sản trả nợ';
+    badge.textContent = `Thiếu ${fmt(Math.abs(cur.money))}`;
+    badge.style.background = '#dc2626';
+    const owned = s.owners.map((o, i) => (o === me ? i : -1)).filter((i) => i >= 0);
+    body.innerHTML = `
+      <div>Bạn đang âm <strong style="color:#f87171">${fmt(cur.money)}</strong>. Hãy bán nhà hoặc đất để tiếp tục:</div>
+      <div class="debt-list">
+        ${owned.map((i) => {
+          const t = BOARD[i], lvl = s.houses[i] || 0;
+          const hVal = lvl > 0 ? getSellHouseVal(t, lvl) : 0;
+          const tVal = getSellTileVal(t, lvl);
+          return `<div class="debt-item">
+            <div class="debt-item-info"><strong>${t.img} ${t.name}</strong> (Cấp ${lvl})</div>
+            <div class="debt-item-actions">
+              ${lvl > 0 ? `<button class="sm warn" data-sh="${i}">Bán 1 nhà (+${fmtShort(hVal)})</button>` : ''}
+              <button class="sm danger" data-st="${i}">Bán ô (+${fmtShort(tVal)})</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>`;
+    body.querySelectorAll('[data-sh]').forEach((b) => { b.onclick = () => net.send('sell_house', { tile: Number(b.dataset.sh) }); });
+    body.querySelectorAll('[data-st]').forEach((b) => { b.onclick = () => net.send('sell_tile', { tile: Number(b.dataset.st) }); });
+    footer.innerHTML = `<button class="danger" id="mBankrupt">Tuyên bố phá sản</button>`;
+    $('#mBankrupt').onclick = () => { if (confirm('Xác nhận tuyên bố phá sản?')) net.send('declare_bankrupt'); };
+  }
+}
+
+// Floating money, Chance Card, Toasts, Error
 function moneyFx(prev, s) {
   if (!prev || prev.code !== s.code) return;
   for (const p of s.players) {
@@ -153,18 +580,16 @@ function moneyFx(prev, s) {
   }
 }
 function moneyPop(id, diff) {
-  const li = $('#players').children[state.players.findIndex((p) => p.id === id)];
-  if (!li) return;
-  const r = li.getBoundingClientRect(), el = document.createElement('div');
+  const card = document.querySelector(`.hud-card[data-pid="${id}"]`);
+  if (!card) return;
+  const r = card.getBoundingClientRect(), el = document.createElement('div');
   el.className = 'money-pop ' + (diff > 0 ? 'plus' : 'minus');
-  el.textContent = `${diff > 0 ? '+' : '−'}${Math.abs(diff)}$`;
-  Object.assign(el.style, { left: `${r.right + 6}px`, top: `${r.top}px` });
+  el.textContent = `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))}`;
+  Object.assign(el.style, { left: `${r.left + r.width / 2}px`, top: `${r.top + 8}px` });
   document.body.append(el);
-  li.classList.add(diff > 0 ? 'gain' : 'loss');
-  setTimeout(() => el.remove(), 1700);
+  setTimeout(() => el.remove(), 1550);
 }
 
-// Chance card: flip a card showing what was drawn (server bumps card.n for every draw).
 let shownCard = null;
 function cardFx(s) {
   const n = s.card?.n ?? 0;
@@ -175,25 +600,18 @@ function showCard(c) {
   const who = state.players.find((p) => p.id === c.id);
   const el = document.createElement('div');
   el.className = 'chance-card';
-  el.setAttribute('aria-hidden', 'true'); // the same text is announced in the event box
-  el.innerHTML = '<div class="inner"><div class="back"><span></span><b></b></div>'
+  el.innerHTML = '<div class="inner"><div class="back"><span>🎁</span><b>CƠ HỘI</b></div>'
     + '<div class="front"><small></small><p></p><strong></strong></div></div>';
-  const chest = c.deck === 'chest';
-  el.querySelector('.back span').textContent = chest ? '🍀' : '🎁';
-  el.querySelector('.back b').textContent = chest ? 'KHÍ VẬN' : 'CƠ HỘI';
-  if (chest) el.classList.add('chest');
   el.querySelector('small').textContent = `${who?.icon ?? ''} ${who?.name ?? ''} rút được`;
   el.querySelector('p').textContent = c.text;
   const amt = el.querySelector('strong');
-  amt.textContent = c.delta ? `${c.delta > 0 ? '+' : '−'}${Math.abs(c.delta)}$` : '';
-  amt.className = c.delta > 0 ? 'plus' : 'minus';
+  amt.textContent = c.delta ? `${c.delta > 0 ? '+' : '−'}${fmt(Math.abs(c.delta))}` : '';
+  amt.style.color = c.delta > 0 ? '#16a34a' : '#dc2626';
   document.querySelectorAll('.chance-card').forEach((x) => x.remove());
   document.body.append(el);
   setTimeout(() => el.remove(), 3600);
 }
 
-// Event pop-ups: show log lines added since the last state (logN counts every line ever logged).
-// Nothing pops on first load / rejoin; ?? 0 covers PHP rooms saved before logN existed.
 let seenLogN = null;
 function toastNew(s) {
   const n = s.logN ?? 0, fresh = seenLogN == null ? 0 : Math.min(n - seenLogN, s.log.length);
@@ -201,8 +619,8 @@ function toastNew(s) {
   for (const m of fresh > 0 ? s.log.slice(-fresh) : []) {
     const box = $('#toasts'), el = Object.assign(document.createElement('div'), { className: 'toast', textContent: m });
     box.append(el);
-    while (box.children.length > 4) box.firstChild.remove();
-    setTimeout(() => el.remove(), 4500);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => el.remove(), 4100);
   }
 }
 
@@ -210,111 +628,35 @@ let msgTimer;
 function showError(m) {
   $('#msg').textContent = m;
   clearTimeout(msgTimer);
-  msgTimer = setTimeout(() => ($('#msg').textContent = ''), 3000);
+  msgTimer = setTimeout(() => ($('#msg').textContent = ''), 3200);
 }
 
-function render() {
-  const s = state, cur = s.players[s.turn], myTurn = s.status === 'playing' && cur?.id === me;
-  const byId = Object.fromEntries(s.players.map((p) => [p.id, p]));
-  renderDice(s); // first: a new roll must start the walk before tokens are drawn
-  $('#roomCode').textContent = s.code;
-  $('#status').textContent = s.status === 'waiting' ? `Đang chờ người chơi (${s.players.length}/6)…`
-    : s.status === 'ended' ? `🏆 ${s.winner} thắng!`
-    : myTurn && s.fly ? '✈️ Bấm vào ô bạn muốn bay tới (không được mua hay xây ở ô đó)'
-    : myTurn ? 'Đến lượt bạn!' : `Lượt của ${cur.name}`;
-
-  $('#players').replaceChildren(...s.players.map((p, i) => {
-    const li = document.createElement('li');
-    li.className = (s.status === 'playing' && i === s.turn ? 'turn ' : '') + (p.alive ? '' : 'out');
-    li.append(tokenEl(p), document.createElement('span'));
-    li.lastChild.textContent = `${p.name}${p.id === me ? ' (bạn)' : ''} — ${p.money}$${p.jail ? ' 🔒 trong tù' : ''}${p.pass ? ' 🎫 thẻ miễn tù' : ''}`;
-    return li;
-  }));
-
-  BOARD.forEach((t, i) => {
-    const el = $('#tile' + i), owner = byId[s.owners[i]], h = s.houses?.[i] ?? 0;
-    el.style.borderColor = owner ? owner.color : '';
-    if (t.type === 'city') el.querySelector('.price').textContent =
-      `${h >= HOTEL ? '🏨' : '🏠'.repeat(h)} ${owner ? '' : t.price + '$ · '}thuê ${rentAt(s, i)}$${fullGroup(s, i) ? ' ×2' : ''}`.trim();
-    if (owner && t.type === 'utility') el.querySelector('.price').textContent = `thuê 🎲×${owns(s, owner.id, 'utility') > 1 ? 10 : 4}`;
-    if (owner && t.type === 'station') el.querySelector('.price').textContent = `thuê ${25 * 2 ** (owns(s, owner.id, 'station') - 1)}$`;
-    const flyTo = myTurn && s.fly && t.type !== 'airport', sellable = myTurn && !s.fly && s.owners[i] === me;
-    el.classList.toggle('mine', sellable || flyTo);
-    if (sellable || flyTo) {
-      el.tabIndex = 0; el.setAttribute('role', 'button');
-      el.setAttribute('aria-label', `${flyTo ? 'Bay tới' : 'Bán'} ${t.name}`);
-    }
-    else { el.removeAttribute('tabindex'); el.removeAttribute('role'); el.removeAttribute('aria-label'); }
-    el.querySelector('.tokens').replaceChildren(...s.players
-      .filter((p) => (walk?.id === p.id ? walk.pos === i : p.alive && p.pos === i))
-      .map((p) => {
-        const t = tokenEl(p);
-        if (walk?.id === p.id) t.classList.add('hop');
-        return t;
-      }));
-  });
-
-  const tile = cur && BOARD[cur.pos];
-  $('#btnStart').hidden = s.status !== 'waiting';
-  $('#btnStart').disabled = s.players[0]?.id !== me || s.players.length < 2;
-  const o = s.offer, waiting = !!o;
-  $('#offer').hidden = !o;
-  if (o) {
-    const what = `${byId[o.from]?.name} muốn mua lại ${BOARD[o.tile].name}`;
-    $('#offerText').textContent = o.to === me ? `${what} của bạn giá ${o.price}$. Bạn có đồng ý bán không?`
-      : `${what} của ${byId[o.to]?.name} giá ${o.price}$, đang chờ trả lời…`;
-  }
-  $('#btnAccept').hidden = $('#btnDecline').hidden = o?.to !== me;
-  $('#btnRoll').disabled = waiting || !(myTurn && (s.phase === 'roll' || (s.phase === 'act' && s.again)));
-  $('#btnRoll').textContent = myTurn && s.phase === 'act' && s.again ? '🎲 Gieo tiếp' : 'Gieo xúc xắc';
-  const lvl = s.houses?.[cur?.pos] ?? 0;
-  const rival = tile?.type === 'city' && s.owners[cur.pos] && s.owners[cur.pos] !== cur.id;
-  buyType = rival ? 'buyout' : 'buy';
-  const price = rival ? buyoutPrice(tile, lvl) : tile?.price;
-  buyAsk = `Đề nghị ${byId[s.owners[cur?.pos]]?.name} bán ${tile?.name} cho bạn giá ${price}$?`;
-  $('#btnBuy').disabled = waiting || s.flown || !(myTurn && s.phase === 'act' && OWNABLE.includes(tile.type) && cur.money >= price
-    && (rival ? lvl < HOTEL && !s.built : !s.owners[cur.pos]));
-  $('#btnBuy').textContent = rival && lvl < HOTEL ? `Mua lại (${price}$)` : 'Mua';
-  const canBuild = myTurn && s.phase === 'act' && tile.type === 'city' && s.owners[cur.pos] === me && !s.built
-    && lvl < HOTEL && cur.money >= buildCost(tile, lvl);
-  $('#btnBuild').disabled = waiting || s.flown || !canBuild;
-  $('#btnBuild').textContent = tile?.type !== 'city' || lvl >= HOTEL ? 'Xây nhà'
-    : `${lvl >= 3 ? 'Xây khách sạn' : 'Xây nhà'} (${buildCost(tile, lvl)}$)`;
-  $('#btnEnd').disabled = waiting || !(myTurn && s.phase === 'act');
-  $('#btnQuit').disabled = !(s.status === 'playing' && byId[me]?.alive);
-}
-
-// Dice: when a new roll arrives (rolls counter changed), shake and flick random faces before showing the result.
-const FACE = (n) => String.fromCodePoint(0x267f + n); // ⚀..⚅
+// Dice & Token Walk Animation
+const FACE = (n) => String.fromCodePoint(0x267f + n);
 let shownRolls = null, rollTimer = null;
 function renderDice(s) {
   const el = $('#dice');
+  if (!el) return;
   const showResult = () => {
     el.classList.remove('rolling');
-    el.removeAttribute('aria-busy');
-    const d = state.dice, text = d ? `${FACE(d[0])} ${FACE(d[1])}  = ${d[0] + d[1]}` : '';
-    if (el.textContent !== text) el.textContent = text; // rewriting the same text makes screen readers repeat it
+    const d = state.dice, text = d ? `${FACE(d[0])} ${FACE(d[1])} = ${d[0] + d[1]}` : '🎲 🎲';
+    if (el.textContent !== text) el.textContent = text;
   };
-  // Only a higher count is a new roll: a late, stale poll response (PHP) must not replay the animation.
-  // No animation on first load / rejoin.
   const isNewRoll = shownRolls != null && s.rolls > shownRolls;
   if (shownRolls == null || s.rolls > shownRolls) shownRolls = s.rolls;
   if (isNewRoll && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     startWalk(s);
     clearInterval(rollTimer);
     el.classList.add('rolling');
-    el.setAttribute('aria-busy', 'true'); // screen readers announce the result, not every flicker
     let ticks = 0;
     const rnd = () => FACE(1 + Math.floor(Math.random() * 6));
     rollTimer = setInterval(() => {
-      if (++ticks > 10) { clearInterval(rollTimer); rollTimer = null; return showResult(); }
+      if (++ticks > 8) { clearInterval(rollTimer); rollTimer = null; return showResult(); }
       el.textContent = `${rnd()} ${rnd()}`;
-    }, 70);
+    }, 65);
   } else if (!rollTimer) showResult();
 }
 
-// Token walk: after the dice settle, step the mover one tile at a time from lastMove.from,
-// then hand back to the real position (which may differ, e.g. a chance card sending them to Start).
 let walk = null, walkTimer = null;
 function startWalk(s) {
   const m = s.lastMove;
@@ -324,9 +666,9 @@ function startWalk(s) {
   let n = 0;
   walk = { id: m.id, pos: m.from };
   walkTimer = setInterval(() => {
-    if (rollTimer) return; // wait for the dice animation to finish
+    if (rollTimer) return;
     if (++n > steps) { clearInterval(walkTimer); walk = null; }
     else walk.pos = (m.from + n) % BOARD.length;
     render();
-  }, 220);
+  }, 170);
 }

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cờ Tỷ Phú Online</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <section id="lobby">
+    <h1>Cờ Tỷ Phú Online</h1>
+    <form id="joinForm">
+      <label>Tên của bạn <input id="name" maxlength="20" required autocomplete="nickname"></label>
+      <fieldset id="iconPick"><legend>Chọn biểu tượng</legend></fieldset>
+      <label>Mã phòng <input id="room" maxlength="6" required pattern="[A-Za-z0-9]{4,6}" title="4–6 chữ hoặc số"></label>
+      <div class="row">
+        <button type="button" id="newRoom">Tạo mã phòng mới</button>
+        <button type="submit">Vào phòng</button>
+      </div>
+    </form>
+    <p class="hint">Gửi mã phòng cho bạn bè để cùng chơi (2–6 người).</p>
+  </section>
+
+  <section id="game" hidden>
+    <div id="board">
+      <div id="center">
+        <h2>Phòng <span id="roomCode"></span></h2>
+        <p id="status" role="status"></p>
+        <ul id="players"></ul>
+        <p id="dice" aria-live="polite"></p>
+        <div class="row">
+          <button id="btnStart">Bắt đầu ván</button>
+          <button id="btnRoll">Gieo xúc xắc</button>
+          <button id="btnBuy">Mua</button>
+          <button id="btnBuild">Xây nhà</button>
+          <button id="btnEnd">Kết thúc lượt</button>
+          <button id="btnQuit" class="danger">Đầu hàng</button>
+        </div>
+        <ol id="log"></ol>
+      </div>
+    </div>
+  </section>
+  <p id="msg" role="alert"></p>
+  <div id="toasts" aria-hidden="true"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="ui.js"></script>
+  <script src="net.js"></script>
+</body>
+</html>

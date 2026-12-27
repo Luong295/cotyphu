@@ -4,6 +4,8 @@ Website cờ tỷ phú trực tuyến nhiều người chơi (2–6 người), t
 (Bản PHP cùng tên: `C:\laragon\www\cotyphu`.)
 
 ## Chạy
+
+Phiên bản tích hợp Supabase sử dụng tài khoản username/password, lưu kết quả ván hoàn thành và thống kê thắng/thua. Xem [SUPABASE_SETUP.md](SUPABASE_SETUP.md) để cấu hình `.env`, tạo bảng và kiểm tra kết nối trước khi chạy.
 ```
 npm install
 npm start          # http://localhost:3000

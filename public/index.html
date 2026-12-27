@@ -13,9 +13,53 @@
       <div class="lobby-badge">🇻🇳 BUSINESS TOUR EDITION</div>
       <h1>Cờ Tỷ Phú Việt Nam</h1>
       <p class="subtitle">Bản đồ 32 ô · Nhịp độ nhanh · 2–4 người chơi &amp; Bot AI</p>
-      <form id="joinForm">
+      <p id="authLoading" class="subtitle" role="status">Đang kiểm tra tài khoản…</p>
+      <div id="authPanel" hidden>
+        <div class="auth-tabs" role="group" aria-label="Tài khoản">
+          <button id="loginTab" type="button" class="primary" aria-pressed="true">Đăng nhập</button>
+          <button id="registerTab" type="button" class="secondary" aria-pressed="false">Đăng ký</button>
+        </div>
+        <form id="authForm">
+          <label>Tên đăng nhập
+            <input id="authUsername" name="username" required maxlength="20" minlength="3" pattern="[A-Za-z0-9_]{3,20}" autocomplete="username" placeholder="Ví dụ: player01">
+          </label>
+          <label>Mật khẩu
+            <input id="authPassword" name="password" required type="password" minlength="8" maxlength="128" autocomplete="current-password" placeholder="Ít nhất 8 ký tự">
+          </label>
+          <p id="authError" class="account-message error" role="alert" hidden></p>
+          <button id="authSubmit" type="submit" class="primary full">Đăng nhập</button>
+        </form>
+      </div>
+      <div id="accountPanel" class="account-panel" hidden>
+        <div class="account-heading">
+          <div><span class="account-label">Đang đăng nhập</span><strong id="accountUsername"></strong></div>
+          <button type="button" id="logoutBtn" class="secondary sm">Đăng xuất</button>
+        </div>
+        <button type="button" id="historyBtn" class="secondary full" aria-expanded="false">Lịch sử &amp; thống kê</button>
+        <section id="historyPanel" hidden aria-label="Lịch sử trận đấu">
+          <div class="match-stats">
+            <div><span>Đã chơi</span><strong id="statTotal">—</strong></div>
+            <div class="match-win"><span>Thắng</span><strong id="statWins">—</strong></div>
+            <div class="match-loss"><span>Thua</span><strong id="statLosses">—</strong></div>
+          </div>
+          <p id="historyMessage" class="account-message" role="status">Đang tải…</p>
+          <div id="historyTableWrap" class="history-table-wrap" hidden>
+            <table class="history-table">
+              <thead><tr><th>Phòng / ngày</th><th>Kết quả</th><th>Tiền còn lại</th></tr></thead>
+              <tbody id="historyRows"></tbody>
+            </table>
+            <div class="history-pager" aria-label="Phân trang">
+              <button id="historyPrev" type="button" class="secondary sm">Trước</button>
+              <span id="historyPage"></span>
+              <button id="historyNext" type="button" class="secondary sm">Sau</button>
+            </div>
+          </div>
+          <button id="historyRefresh" type="button" class="secondary sm">Làm mới</button>
+        </section>
+      </div>
+      <form id="joinForm" hidden>
         <label>Tên của bạn
-          <input id="name" maxlength="20" required autocomplete="nickname" placeholder="Nhập tên hiển thị...">
+          <input id="name" maxlength="20" required readonly autocomplete="username">
         </label>
         <fieldset id="iconPick"><legend>Chọn linh vật</legend></fieldset>
         <label>Mã phòng (4–6 ký tự)
@@ -38,6 +82,7 @@
         <span class="pill inflation-pill" id="inflationBadge" hidden>🔥 Lạm phát ×1.5</span>
       </div>
       <div class="topbar-right">
+        <button id="btnLobby" type="button" class="secondary sm" hidden>Về sảnh</button>
         <button id="btnQuit" class="danger sm">Đầu hàng</button>
       </div>
     </header>
@@ -81,6 +126,7 @@
               <div class="trophy">🏆</div>
               <h2 id="winTitle"></h2>
               <p id="winReason"></p>
+              <p id="resultSaveStatus" class="account-message" role="status"></p>
             </div>
           </div>
         </div>
@@ -111,5 +157,6 @@
   <script src="/socket.io/socket.io.js"></script>
   <script src="ui.js"></script>
   <script src="net.js"></script>
+  <script src="account.js"></script>
 </body>
 </html>

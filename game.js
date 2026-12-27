@@ -16,6 +16,8 @@ module.exports = {
   join: fsm.join,
   addBot: fsm.addBot,
   removeBot: fsm.removeBot,
+  leave: fsm.leave,
+  restart: fsm.restart,
   act: fsm.act,
   tick,
   stepBot,

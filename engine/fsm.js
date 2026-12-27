@@ -39,6 +39,9 @@ function newGame(code) {
     pendingMoveAfterDebt: null,
     debt: null,
     players: [],
+    hostId: null,
+    orderRolls: {}, // id -> [sum, re-roll sums...] from the ORDER_ROLL phase
+    orderPending: [], // ids that still have to roll for turn order
     owners: Array(BOARD.length).fill(null),
     houses: Array(BOARD.length).fill(0),
     tileRentMod: {},
@@ -84,6 +87,12 @@ function armDeadlines(g, now = Date.now()) {
     g.botAt = null;
     return;
   }
+  if (g.fsm === 'ORDER_ROLL') {
+    const pending = g.players.filter((p) => g.orderPending.includes(p.id));
+    g.botAt = pending.some((p) => p.isBot) ? now + BOT_STEP_MS : null;
+    g.deadline = pending.some((p) => !p.isBot) ? now + TURN_TIMEOUT_MS : null;
+    return;
+  }
   const cur = g.players[g.turn];
   if (cur?.isBot) {
     g.botAt = now + BOT_STEP_MS;
@@ -94,16 +103,68 @@ function armDeadlines(g, now = Date.now()) {
   }
 }
 
+// Seat id/colour not held by anyone still in the list, so a player leaving never renames the others.
+function freeSeat(g) {
+  let n = 1;
+  while (g.players.some((p) => p.id === 'p' + n)) n++;
+  return { id: 'p' + n, color: PLAYER_COLORS.find((c) => !g.players.some((p) => p.color === c)) };
+}
+
+// Host = whoever started the game (turn order reshuffles players), else the first human still in the room.
+const hostOf = (g) =>
+  g.players.find((p) => p.id === g.hostId && !p.left) ?? g.players.find((p) => !p.isBot && !p.left);
+
+// ORDER_ROLL phase: every player in orderPending rolls by hand (any order, no turn).
+// Highest total goes first; tied players re-roll among themselves until all differ.
+function orderRoll(g, p, dice) {
+  if (!g.orderPending.includes(p.id)) throw new Error('Bạn đã tung rồi, hãy chờ người khác');
+  g.dice = dice ?? [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+  g.rolls++;
+  g.lastMove = null; // dice animation only, no token walk
+  const sum = g.dice[0] + g.dice[1];
+  (g.orderRolls[p.id] ??= []).push(sum);
+  g.orderPending = g.orderPending.filter((id) => id !== p.id);
+  log(g, `🎲 ${p.name} tung ${g.dice[0]}+${g.dice[1]} = ${sum} (chọn thứ tự)`);
+  settleOrder(g);
+}
+
+function settleOrder(g) {
+  if (g.orderPending.length) return armDeadlines(g);
+  const alive = g.players.filter((p) => p.alive);
+  const tied = [...Map.groupBy(alive, (p) => g.orderRolls[p.id].join(',')).values()].filter((grp) => grp.length > 1);
+  if (tied.length) {
+    for (const grp of tied) {
+      log(g, `🤝 Hòa ${g.orderRolls[grp[0].id].at(-1)} điểm: ${grp.map((p) => p.name).join(', ')} phải tung lại`);
+    }
+    g.orderPending = tied.flat().map((p) => p.id);
+    return armDeadlines(g);
+  }
+  const rollsOf = (p) => g.orderRolls[p.id] ?? [];
+  g.players.sort((a, b) => {
+    if (a.alive !== b.alive) return a.alive ? -1 : 1;
+    const ra = rollsOf(a), rb = rollsOf(b);
+    for (let i = 0; i < Math.min(ra.length, rb.length); i++) if (ra[i] !== rb[i]) return rb[i] - ra[i];
+    return 0;
+  });
+  log(g, `📋 Thứ tự chơi: ${g.players.filter((p) => p.alive).map((p, i) => `${i + 1}. ${p.name} (${rollsOf(p).join('→')})`).join(', ')}`);
+  g.fsm = 'ROLL_DICE';
+  g.turn = 0;
+  armDeadlines(g);
+}
+
 function join(g, token, name, icon) {
   const existing = g.players.find((p) => p.token === token);
-  if (existing) return existing;
+  if (existing) {
+    existing.left = false;
+    return existing;
+  }
   name = String(name ?? '').trim();
   if (!name || name.length > 20) throw new Error('Tên phải từ 1–20 ký tự');
   if (g.status !== 'waiting') throw new Error('Ván đã bắt đầu, không thể vào thêm');
   if (g.players.length >= MAX_PLAYERS) throw new Error(`Phòng đã đủ ${MAX_PLAYERS} người`);
   const idx = g.players.length;
   const p = {
-    id: 'p' + (idx + 1),
+    ...freeSeat(g),
     token,
     name,
     isBot: false,
@@ -113,7 +174,6 @@ function join(g, token, name, icon) {
     island: 0,
     pass: 0,
     pendingWorldTour: false,
-    color: PLAYER_COLORS[idx],
     icon: ICONS.includes(icon) ? icon : ICONS[idx],
   };
   g.players.push(p);
@@ -122,14 +182,13 @@ function join(g, token, name, icon) {
 }
 
 function addBot(g, token) {
-  const host = g.players[0];
-  if (!host || host.token !== token) throw new Error('Chỉ chủ phòng mới được thêm Bot');
+  if (hostOf(g)?.token !== token) throw new Error('Chỉ chủ phòng mới được thêm Bot');
   if (g.status !== 'waiting') throw new Error('Ván đã bắt đầu');
   if (g.players.length >= MAX_PLAYERS) throw new Error(`Phòng đã đủ ${MAX_PLAYERS} người`);
   const idx = g.players.length;
   const botNum = g.players.filter((p) => p.isBot).length + 1;
   const bot = {
-    id: 'p' + (idx + 1),
+    ...freeSeat(g),
     token: `bot_${idx + 1}_${Math.random().toString(36).slice(2, 8)}`,
     name: BOT_NAMES[(botNum - 1) % BOT_NAMES.length],
     isBot: true,
@@ -139,7 +198,6 @@ function addBot(g, token) {
     island: 0,
     pass: 0,
     pendingWorldTour: false,
-    color: PLAYER_COLORS[idx],
     icon: '🤖',
   };
   g.players.push(bot);
@@ -148,17 +206,41 @@ function addBot(g, token) {
 }
 
 function removeBot(g, token) {
-  const host = g.players[0];
-  if (!host || host.token !== token) throw new Error('Chỉ chủ phòng mới được xóa Bot');
+  if (hostOf(g)?.token !== token) throw new Error('Chỉ chủ phòng mới được xóa Bot');
   if (g.status !== 'waiting') throw new Error('Ván đã bắt đầu');
   const botIdx = g.players.map((p) => p.isBot).lastIndexOf(true);
   if (botIdx < 0) throw new Error('Không có Bot nào để xóa');
   const [removed] = g.players.splice(botIdx, 1);
-  g.players.forEach((p, i) => {
-    p.id = 'p' + (i + 1);
-    p.color = PLAYER_COLORS[i];
-  });
   log(g, `Đã xóa ${removed.name}`);
+}
+
+// Leaving mid-game counts as surrender; the player stays listed (owners/log refer to them) until a restart.
+function leave(g, token) {
+  const i = g.players.findIndex((p) => p.token === token);
+  if (i < 0) return;
+  const p = g.players[i];
+  if (g.status === 'playing') {
+    p.left = true;
+    if (p.alive) {
+      log(g, `🚪 ${p.name} rời ván (tính là đầu hàng)`);
+      eliminate(g, p);
+    }
+    return;
+  }
+  g.players.splice(i, 1);
+  if (g.hostId === p.id) g.hostId = null; // freeSeat may hand this id to a newcomer
+  log(g, `🚪 ${p.name} đã rời phòng`);
+}
+
+// Back to the waiting room with the same seats. Counters the client diffs on (rolls, logN, card.n) keep growing.
+function restart(g, token) {
+  if (g.status !== 'ended') throw new Error('Ván chưa kết thúc');
+  if (hostOf(g)?.token !== token) throw new Error('Chỉ chủ phòng được chơi lại');
+  const players = g.players
+    .filter((p) => !p.left)
+    .map((p) => ({ ...p, money: START_MONEY, pos: 0, alive: true, island: 0, pass: 0, pendingWorldTour: false }));
+  Object.assign(g, newGame(g.code), { players, hostId: hostOf(g).id, log: g.log, logN: g.logN, rolls: g.rolls, card: g.card });
+  log(g, '🔄 Chủ phòng mở ván mới — chờ bắt đầu');
 }
 
 function act(g, token, type, dice, rand = Math.random, opts = {}) {
@@ -167,13 +249,16 @@ function act(g, token, type, dice, rand = Math.random, opts = {}) {
 
   if (type === 'start') {
     if (g.status !== 'waiting') throw new Error('Ván đã bắt đầu');
-    if (g.players[0] !== p) throw new Error('Chỉ chủ phòng được bắt đầu');
+    if (hostOf(g) !== p) throw new Error('Chỉ chủ phòng được bắt đầu');
     if (g.players.length < MIN_PLAYERS) throw new Error(`Cần ít nhất ${MIN_PLAYERS} người chơi`);
+    g.hostId = p.id;
     g.status = 'playing';
-    g.fsm = 'ROLL_DICE';
+    g.fsm = 'ORDER_ROLL';
     g.round = 1;
     g.turn = 0;
-    log(g, '🎲 Ván đấu Business Tour Việt Nam bắt đầu!');
+    g.orderRolls = {};
+    g.orderPending = g.players.map((x) => x.id);
+    log(g, '🎲 Ván đấu bắt đầu! Mọi người tung xúc xắc — ai cao nhất đi trước');
     armDeadlines(g);
     return;
   }
@@ -184,6 +269,12 @@ function act(g, token, type, dice, rand = Math.random, opts = {}) {
     if (!p.alive) throw new Error('Bạn đã bị loại');
     log(g, `🏳️ ${p.name} đầu hàng`);
     eliminate(g, p);
+    return;
+  }
+
+  if (g.fsm === 'ORDER_ROLL') {
+    if (type !== 'roll') throw new Error('Hãy tung xúc xắc để chọn thứ tự chơi');
+    orderRoll(g, p, dice);
     return;
   }
 
@@ -668,6 +759,11 @@ function eliminate(g, p) {
     finishGame(g, win);
     return;
   }
+  if (g.fsm === 'ORDER_ROLL') {
+    g.orderPending = g.orderPending.filter((id) => id !== p.id);
+    settleOrder(g);
+    return;
+  }
   if (wasTurn) {
     g.again = false;
     endTurn(g);
@@ -738,6 +834,13 @@ function tick(g, now = Date.now(), stepBotFn = null) {
     return false;
   }
 
+  if (g.deadline && now >= g.deadline && g.fsm === 'ORDER_ROLL') {
+    const late = g.players.filter((p) => !p.isBot && g.orderPending.includes(p.id));
+    log(g, `⏰ Hết giờ, hệ thống tung giúp: ${late.map((p) => p.name).join(', ')}`);
+    for (const p of late) if (g.orderPending.includes(p.id)) orderRoll(g, p);
+    return true;
+  }
+
   if (g.deadline && now >= g.deadline) {
     const p = g.players[g.turn];
     log(g, `⏰ Hết giờ, hệ thống tự xử lý lượt của ${p.name}`);
@@ -777,6 +880,8 @@ module.exports = {
   join,
   addBot,
   removeBot,
+  leave,
+  restart,
   act,
   tick,
 };

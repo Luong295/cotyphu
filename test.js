@@ -10,6 +10,8 @@ function setup(n = 2) {
     tokens.push(t);
   }
   g.act(s, tokens[0], 'start');
+  // Order roll: player 1 rolls highest, so seats stay p1, p2, ...
+  tokens.forEach((t, i) => g.act(s, t, 'roll', [6 - i, 6 - i]));
   return { s, tokens };
 }
 
@@ -45,6 +47,7 @@ assert.strictEqual(g.BOARD.length, 32, 'Board must have 32 tiles');
   if (s.players[1].island === 0 && s.status === 'playing') {
     if (s.fsm === 'TILE_ACTION') g.act(s, tokens[1], 'skip_action');
     assert.strictEqual(s.turn, 1);
+    s.players[1].pass = 0; // the random Chance card may have handed out an island pass, which would auto-free them
     g.act(s, tokens[1], 'roll', [1, 1]); // double 3 -> Lost Island!
     assert.strictEqual(s.players[1].pos, g.ISLAND_INDEX);
     assert.strictEqual(s.players[1].island, 3);
@@ -195,11 +198,89 @@ assert.strictEqual(g.BOARD.length, 32, 'Board must have 32 tiles');
   g.join(s, 'host', 'Host', '🐉');
   g.addBot(s, 'host');
   g.addBot(s, 'host');
-  s.players[0].isBot = true; // let all 3 play as bots
   g.act(s, 'host', 'start');
+  s.players.find((p) => p.token === 'host').isBot = true; // let all 3 play as bots (order is rolled, so find by token)
   for (let step = 0; step < 150 && s.status === 'playing'; step++) {
     assert.strictEqual(g.stepBot(s), true, `Bot stuck at step ${step}, fsm=${s.fsm}, pending=${s.pendingAction}`);
   }
+}
+
+// 9. Leave & play again
+{
+  // Leaving the waiting room frees the seat without renaming anyone; the next human becomes host.
+  const s = g.newGame('LEAVE');
+  g.join(s, 'a', 'A'); g.join(s, 'b', 'B'); g.join(s, 'c', 'C');
+  g.leave(s, 'a');
+  assert.deepStrictEqual(s.players.map((p) => p.id), ['p2', 'p3']);
+  g.join(s, 'd', 'D');
+  assert.strictEqual(s.players[2].id, 'p1'); // freed id reused, no clash
+  assert.notStrictEqual(s.players[2].color, s.players[0].color);
+  assert.throws(() => g.act(s, 'c', 'start'), /chủ phòng/);
+  g.act(s, 'b', 'start');
+
+  // Leaving mid-game = surrender; the last one standing wins.
+  g.leave(s, 'b');
+  g.leave(s, 'c');
+  assert.strictEqual(s.status, 'ended');
+  assert.strictEqual(s.winner, 'D');
+
+  // Host (B) left, so D is host now; restart drops leavers and resets the rest.
+  assert.throws(() => g.restart(s, 'b'), /chủ phòng/);
+  const rolls = s.rolls, logN = s.logN;
+  g.restart(s, 'd');
+  assert.strictEqual(s.status, 'waiting');
+  assert.deepStrictEqual(s.players.map((p) => p.id), ['p1']);
+  assert.strictEqual(s.players[0].money, 2_000_000);
+  assert.strictEqual(s.players[0].alive, true);
+  assert.ok(s.owners.every((o) => o === null));
+  assert.strictEqual(s.rolls, rolls);
+  assert.ok(s.logN > logN);
+  g.join(s, 'e', 'E');
+  g.act(s, 'd', 'start');
+  assert.strictEqual(s.status, 'playing');
+}
+
+// 10. Turn order: each player rolls by hand, highest first, ties re-roll among themselves, host stays host
+{
+  const s = g.newGame('ORDER');
+  g.join(s, 'a', 'A'); g.join(s, 'b', 'B'); g.join(s, 'c', 'C');
+  g.act(s, 'a', 'start');
+  assert.strictEqual(s.fsm, 'ORDER_ROLL');
+  assert.throws(() => g.act(s, 'a', 'skip_action'), /tung xúc xắc/);
+  g.act(s, 'c', 'roll', [3, 5]); // anyone may roll first
+  g.act(s, 'a', 'roll', [1, 2]);
+  assert.throws(() => g.act(s, 'a', 'roll', [6, 6]), /đã tung/);
+  assert.strictEqual(s.fsm, 'ORDER_ROLL');
+  g.act(s, 'b', 'roll', [4, 4]); // B=8 ties C=8 -> only B and C re-roll
+  assert.deepStrictEqual(s.orderPending.sort(), ['p2', 'p3']);
+  assert.throws(() => g.act(s, 'a', 'roll'), /đã tung/);
+  g.act(s, 'b', 'roll', [2, 2]);
+  g.act(s, 'c', 'roll', [5, 6]);
+  assert.strictEqual(s.fsm, 'ROLL_DICE');
+  assert.deepStrictEqual(s.players.map((p) => p.name), ['C', 'B', 'A']);
+  assert.strictEqual(s.turn, 0);
+  assert.throws(() => g.act(s, 'a', 'roll', [1, 2]), /Chưa đến lượt/);
+  g.act(s, 'c', 'roll', [1, 2]);
+  assert.ok(s.log.some((l) => l.includes('Hòa 8')));
+  // A started the game, so A (not C, now first in the list) is still host for "play again".
+  g.leave(s, 'b'); g.leave(s, 'c');
+  assert.strictEqual(s.status, 'ended');
+  assert.throws(() => g.restart(s, 'c'), /chủ phòng/);
+  g.restart(s, 'a');
+  assert.strictEqual(s.status, 'waiting');
+}
+
+// 11. Order roll: a bot rolls on its own, an idle human is rolled for at the deadline
+{
+  const s = g.newGame('IDLE');
+  g.join(s, 'h', 'Human');
+  g.addBot(s, 'h');
+  g.act(s, 'h', 'start');
+  assert.ok(s.botAt && s.deadline);
+  assert.strictEqual(g.tick(s, s.botAt), true); // bot rolls
+  assert.deepStrictEqual(s.orderPending, ['p1']);
+  for (let i = 0; i < 10 && s.fsm === 'ORDER_ROLL'; i++) g.tick(s, Math.min(s.botAt ?? Infinity, s.deadline ?? Infinity));
+  assert.strictEqual(s.fsm, 'ROLL_DICE');
 }
 
 console.log('OK: all Business Tour rule & FSM checks passed');

@@ -154,7 +154,7 @@ function showTooltip(i, e) {
   if (t.type === 'city') {
     const curLvl = s?.houses?.[i] ?? 0;
     const owner = s?.owners?.[i] ? s.players.find((p) => p.id === s.owners[i]) : null;
-    html += `<div style="color:#94a3b8;margin-bottom:4px">Nhóm: ${t.group} · Giá đất: ${fmt(t.price)}</div>`;
+    html += `<div style="color:#64748b;margin-bottom:4px">Nhóm: ${t.group} · Giá đất: ${fmt(t.price)}</div>`;
     if (owner) html += `<div style="margin-bottom:4px">Chủ: <strong style="color:${owner.color}">${owner.name}</strong></div>`;
     html += `<div class="tt-grid">`;
     ['Đất trống', '1 Nhà', '2 Nhà', '3 Nhà', 'Khách sạn', 'Resort (Cấp 5)'].forEach((lbl, lvl) => {
@@ -163,13 +163,13 @@ function showTooltip(i, e) {
     });
     html += `</div>`;
     if (owner && curLvl < RESORT_LEVEL) {
-      html += `<div style="margin-top:5px;color:#fbbf24">Mua lại (2×): ${fmt(getBuyoutPrice(t, curLvl))}</div>`;
+      html += `<div style="margin-top:5px;color:#b45309">Mua lại (2×): ${fmt(getBuyoutPrice(t, curLvl))}</div>`;
     } else if (owner && curLvl === RESORT_LEVEL) {
-      html += `<div style="margin-top:5px;color:#34d399">🛡️ Cấp 5 miễn nhiễm Mua lại</div>`;
+      html += `<div style="margin-top:5px;color:#059669">🛡️ Cấp 5 miễn nhiễm Mua lại</div>`;
     }
   } else if (t.type === 'scenic') {
     const owner = s?.owners?.[i] ? s.players.find((p) => p.id === s.owners[i]) : null;
-    html += `<div style="color:#94a3b8;margin-bottom:4px">Danh Thắng · Giá mua: ${fmt(t.price)}</div>`;
+    html += `<div style="color:#64748b;margin-bottom:4px">Danh Thắng · Giá mua: ${fmt(t.price)}</div>`;
     if (owner) html += `<div style="margin-bottom:4px">Chủ: <strong style="color:${owner.color}">${owner.name}</strong></div>`;
     html += `<div class="tt-grid">`;
     t.rents.forEach((r, idx) => {
@@ -177,7 +177,7 @@ function showTooltip(i, e) {
     });
     html += `</div>`;
   } else {
-    html += `<div style="color:#cbd5e1">${t.desc || ''}</div>`;
+    html += `<div style="color:#334155">${t.desc || ''}</div>`;
   }
   tt.innerHTML = html;
   tt.hidden = false;
@@ -228,6 +228,18 @@ $('#btnRoll').onclick = () => net.send('roll');
 $('#btnBail').onclick = () => net.send('pay_bail');
 $('#btnUsePass').onclick = () => net.send('use_pass');
 $('#btnQuit').onclick = () => { if (confirm('Bạn chắc chắn muốn đầu hàng?')) net.send('surrender'); };
+$('#btnRestart').onclick = () => net.send('restart');
+$('#btnExit').onclick = () => {
+  const alive = state?.status === 'playing' && state.players.find((p) => p.id === me)?.alive;
+  if (alive && !confirm('Thoát giữa ván sẽ tính là đầu hàng. Bạn chắc chắn?')) return;
+  net.leave();
+  // Forget the old room so the next one starts with fresh animations/toasts.
+  me = state = null;
+  shownRolls = seenLogN = shownCard = pickKey = null;
+  $('#modalBackdrop').hidden = true;
+  $('#game').hidden = true;
+  $('#lobby').hidden = false;
+};
 
 function onJoined(id) {
   me = id;
@@ -276,8 +288,10 @@ function render() {
   $('#playPanel').hidden = s.status !== 'playing';
   $('#winPanel').hidden = s.status !== 'ended';
 
+  // Mirrors hostOf() in engine/fsm.js.
+  const isHost = (s.players.find((p) => p.id === s.hostId && !p.left)
+    ?? s.players.find((p) => !p.isBot && !p.left))?.id === me;
   if (s.status === 'waiting') {
-    const isHost = s.players[0]?.id === me;
     $('#playerCount').textContent = s.players.length;
     $('#btnAddBot').disabled = !isHost || s.players.length >= 4;
     $('#btnRemoveBot').disabled = !isHost || !s.players.some((p) => p.isBot);
@@ -287,12 +301,17 @@ function render() {
   if (s.status === 'ended') {
     $('#winTitle').textContent = `${s.winner} Chiến Thắng!`;
     $('#winReason').textContent = s.winReason || '';
+    $('#btnRestart').hidden = !isHost;
+    $('#restartHint').hidden = isHost;
   }
 
   // Player HUD Cards (split left & right)
   const hudCards = s.players.map((p, i) => {
     const card = document.createElement('div');
-    card.className = `hud-card${s.status === 'playing' && i === s.turn ? ' active' : ''}${p.alive ? '' : ' out'}`;
+    const ordering = s.status === 'playing' && s.fsm === 'ORDER_ROLL';
+    const active = ordering ? s.orderPending.includes(p.id) : s.status === 'playing' && i === s.turn;
+    const orderRolls = s.orderRolls?.[p.id];
+    card.className = `hud-card${active ? ' active' : ''}${p.alive ? '' : ' out'}`;
     card.style.setProperty('--pcolor', p.color);
     card.dataset.pid = p.id;
     const grpN = completedGroupsCount(s, p.id);
@@ -304,7 +323,7 @@ function render() {
         <div class="hud-avatar" style="background:${p.color}">${p.icon}</div>
         <div style="min-width:0">
           <div class="hud-name">${p.name}${p.id === me ? ' (Bạn)' : ''}</div>
-          <div class="hud-sub">${p.isBot ? '🤖 Bot AI' : '👤 Người chơi'}${!p.alive ? ' · Phá sản' : ''}</div>
+          <div class="hud-sub">${p.isBot ? '🤖 Bot AI' : '👤 Người chơi'}${p.left ? ' · Đã rời' : !p.alive ? ' · Phá sản' : ''}</div>
         </div>
       </div>
       <div class="hud-money">${fmt(p.money)}</div>
@@ -315,6 +334,7 @@ function render() {
         <span class="prog-chip${sideN >= 1 ? ' hot' : ''}">Cạnh: ${sideN}/1</span>
       </div>
       <div class="hud-badges">
+        ${ordering ? `<span class="badge-tag">🎲 ${orderRolls ? orderRolls.join(' → ') : 'Chưa tung'}</span>` : ''}
         ${p.island ? `<span class="badge-tag">🏝️ Đảo Hoang (${p.island})</span>` : ''}
         ${p.pass ? `<span class="badge-tag">🎫 Thẻ thoát đảo ×${p.pass}</span>` : ''}
         ${p.pendingWorldTour ? `<span class="badge-tag">✈️ Sẵn sàng bay</span>` : ''}
@@ -326,7 +346,16 @@ function render() {
   $('#hudRight').replaceChildren(...hudCards.filter((_, i) => i % 2 === 1));
 
   // Status Banner & Roll Controls
-  if (s.status === 'playing') {
+  if (s.status === 'playing' && s.fsm === 'ORDER_ROLL') {
+    const mine = s.orderPending.includes(me);
+    const waiting = s.players.filter((p) => s.orderPending.includes(p.id)).map((p) => p.name).join(', ');
+    $('#statusBanner').textContent = mine
+      ? '🎲 Tung xúc xắc chọn thứ tự — ai cao nhất đi trước!'
+      : `⏳ Chờ ${waiting} tung xúc xắc chọn thứ tự`;
+    $('#btnRoll').disabled = !mine;
+    $('#btnRoll').textContent = '🎲 Tung chọn thứ tự';
+    $('#btnBail').hidden = $('#btnUsePass').hidden = true;
+  } else if (s.status === 'playing') {
     let banner = myTurn ? '🎯 Đến lượt bạn!' : `⏳ Lượt của ${cur?.name}`;
     if (myTurn && s.fsm === 'ROLL_DICE') {
       if (cur.pendingWorldTour) banner = '✈️ Bấm vào ô bất kỳ để bay (100k) hoặc Tung xúc xắc!';
@@ -412,7 +441,12 @@ function render() {
   }
 }
 
-let selectedHouses = 0;
+let selectedHouses = 0, pickKey = null;
+// State updates (polls, other players) redraw the dialog: keep the player's pick until a new roll lands.
+function resetPick(s, def) {
+  const key = `${s.rolls}:${s.turn}:${s.players[s.turn].pos}`;
+  if (key !== pickKey) { pickKey = key; selectedHouses = def; }
+}
 function renderActionModal() {
   const s = state;
   if (!s || s.status !== 'playing') return;
@@ -445,7 +479,7 @@ function renderActionModal() {
       }
 
       // City: buy + 0..3 houses
-      selectedHouses = 0;
+      resetPick(s, 0);
       const renderPicker = () => {
         const total = t.price + (selectedHouses > 0 ? getBuildCost(t, 0, selectedHouses) : 0);
         body.innerHTML = `
@@ -462,8 +496,8 @@ function renderActionModal() {
               </button>`;
             }).join('')}
           </div>
-          <div>Tiền thuê sau khi mua: <strong style="color:#34d399">${fmt(t.rents[selectedHouses])}</strong></div>
-          <div>Tổng thanh toán: <strong style="color:#fbbf24">${fmt(total)}</strong></div>`;
+          <div>Tiền thuê sau khi mua: <strong style="color:#059669">${fmt(t.rents[selectedHouses])}</strong></div>
+          <div>Tổng thanh toán: <strong style="color:#b45309">${fmt(total)}</strong></div>`;
         body.querySelectorAll('.house-opt').forEach((btn) => {
           btn.onclick = () => { selectedHouses = Number(btn.dataset.h); renderPicker(); };
         });
@@ -483,7 +517,7 @@ function renderActionModal() {
 
     if (lvl < 3) {
       const maxAdd = 3 - lvl;
-      selectedHouses = 1;
+      resetPick(s, 1);
       const renderUp = () => {
         const cost = getBuildCost(t, lvl, lvl + selectedHouses);
         body.innerHTML = `
@@ -498,7 +532,7 @@ function renderActionModal() {
               </button>`;
             }).join('')}
           </div>
-          <div>Tiền thuê mới: <strong style="color:#34d399">${fmt(t.rents[lvl + selectedHouses])}</strong></div>`;
+          <div>Tiền thuê mới: <strong style="color:#059669">${fmt(t.rents[lvl + selectedHouses])}</strong></div>`;
         body.querySelectorAll('.house-opt').forEach((btn) => {
           btn.onclick = () => { selectedHouses = Number(btn.dataset.h); renderUp(); };
         });
@@ -515,7 +549,7 @@ function renderActionModal() {
     const cost = getBuildCost(t, lvl, nextLvl);
     const nextLabel = nextLvl === 4 ? '🏨 Khách sạn (Cấp 4)' : '🏝️ Khu nghỉ dưỡng (Cấp 5 — Miễn nhiễm Buyout)';
     body.innerHTML = `<p>Nâng cấp lên <strong>${nextLabel}</strong></p>
-      <p>Chi phí: <strong>${fmt(cost)}</strong> · Tiền thuê mới: <strong style="color:#34d399">${fmt(t.rents[nextLvl])}</strong></p>`;
+      <p>Chi phí: <strong>${fmt(cost)}</strong> · Tiền thuê mới: <strong style="color:#059669">${fmt(t.rents[nextLvl])}</strong></p>`;
     footer.innerHTML = `<button class="secondary" id="mSkip">Bỏ qua</button>
       <button id="mConfirm">Nâng cấp (${fmt(cost)})</button>`;
     $('#mSkip').onclick = () => net.send('skip_action');
@@ -533,8 +567,8 @@ function renderActionModal() {
     badge.style.background = '#d97706';
     body.innerHTML = `
       <p>Chủ hiện tại: <strong style="color:${owner?.color}">${owner?.name}</strong> (Cấp ${lvl})</p>
-      <p>Giá mua lại (2× giá trị): <strong style="color:#fbbf24">${fmt(price)}</strong></p>
-      <p>Tiền thuê hiện tại của ô: <strong style="color:#34d399">${fmt(getRentAt(s, idx))}</strong></p>`;
+      <p>Giá mua lại (2× giá trị): <strong style="color:#b45309">${fmt(price)}</strong></p>
+      <p>Tiền thuê hiện tại của ô: <strong style="color:#059669">${fmt(getRentAt(s, idx))}</strong></p>`;
     footer.innerHTML = `<button class="secondary" id="mSkip">Không mua</button>
       <button class="warn" id="mBuyout">Mua lại ngay (${fmt(price)})</button>`;
     $('#mSkip').onclick = () => net.send('skip_action');
@@ -549,7 +583,7 @@ function renderActionModal() {
     badge.style.background = '#dc2626';
     const owned = s.owners.map((o, i) => (o === me ? i : -1)).filter((i) => i >= 0);
     body.innerHTML = `
-      <div>Bạn đang âm <strong style="color:#f87171">${fmt(cur.money)}</strong>. Hãy bán nhà hoặc đất để tiếp tục:</div>
+      <div>Bạn đang âm <strong style="color:#dc2626">${fmt(cur.money)}</strong>. Hãy bán nhà hoặc đất để tiếp tục:</div>
       <div class="debt-list">
         ${owned.map((i) => {
           const t = BOARD[i], lvl = s.houses[i] || 0;

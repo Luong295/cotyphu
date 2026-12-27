@@ -39,6 +39,7 @@
       </div>
       <div class="topbar-right">
         <button id="btnQuit" class="danger sm">Đầu hàng</button>
+        <button id="btnExit" class="secondary sm">🚪 Thoát</button>
       </div>
     </header>
 
@@ -81,6 +82,8 @@
               <div class="trophy">🏆</div>
               <h2 id="winTitle"></h2>
               <p id="winReason"></p>
+              <button id="btnRestart" class="primary">🔄 Chơi lại</button>
+              <p id="restartHint" class="hint">Chờ chủ phòng bấm Chơi lại...</p>
             </div>
           </div>
         </div>
@@ -105,6 +108,7 @@
   <!-- Tile Hover Tooltip -->
   <div id="tileTooltip" class="tile-tooltip" hidden></div>
 
+  <div id="conn" role="status" hidden>⚠️ Mất kết nối — đang kết nối lại...</div>
   <p id="msg" role="alert"></p>
   <div id="toasts" role="log" aria-live="polite" aria-label="Sự kiện"></div>
 

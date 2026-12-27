@@ -1,3 +1,4 @@
+const os = require('os');
 const path = require('path');
 const http = require('http');
 const express = require('express');
@@ -7,7 +8,8 @@ const game = require('./game');
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));
 const server = http.createServer(app);
-const io = new Server(server);
+// Pings every 10s keep idle tunnels (Pinggy/Cloudflare/localhost.run) from closing the socket.
+const io = new Server(server, { pingInterval: 10_000, pingTimeout: 20_000 });
 
 // shortcut: rooms live in memory and are lost on restart; move to a DB if games must survive restarts.
 const rooms = new Map();
@@ -50,15 +52,20 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('disconnect', () => {
-    const { room } = socket.data;
+  socket.on('disconnect', () => scheduleCleanup(socket.data.room));
+
+  socket.on('leave', () => {
+    const { room, token } = socket.data;
     if (!room) return;
-    setTimeout(() => {
-      if (io.sockets.adapter.rooms.get(room)?.size) return;
-      rooms.delete(room);
-      clearTimeout(turnTimers.get(room));
-      turnTimers.delete(room);
-    }, EMPTY_ROOM_TTL);
+    socket.leave(room);
+    socket.data = {};
+    const g = rooms.get(room);
+    if (g) {
+      game.leave(g, token);
+      broadcast(room);
+      armTimer(room);
+    }
+    scheduleCleanup(room);
   });
 
   socket.on('action', (msg) => {
@@ -70,6 +77,7 @@ io.on('connection', (socket) => {
     try {
       if (type === 'add_bot') game.addBot(g, token);
       else if (type === 'remove_bot') game.removeBot(g, token);
+      else if (type === 'restart') game.restart(g, token);
       else game.act(g, token, type, undefined, undefined, { tile, houses });
       broadcast(room);
       armTimer(room);
@@ -79,5 +87,43 @@ io.on('connection', (socket) => {
   });
 });
 
-const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Cờ Tỷ Phú chạy tại http://localhost:${PORT}`));
+function scheduleCleanup(room) {
+  if (!room) return;
+  setTimeout(() => {
+    if (io.sockets.adapter.rooms.get(room)?.size) return;
+    rooms.delete(room);
+    clearTimeout(turnTimers.get(room));
+    turnTimers.delete(room);
+  }, EMPTY_ROOM_TTL);
+}
+
+// If the port is taken (e.g. an old server still running), try the next few instead of crashing.
+let port = Number(process.env.PORT) || 3000, retries = 10;
+server.on('error', (e) => {
+  if (e.code !== 'EADDRINUSE' || retries-- <= 0) throw e;
+  console.warn(`Cổng ${port} đang bận, thử cổng ${port + 1}...`);
+  server.listen(++port);
+});
+server.listen(port, () => {
+  const lan = Object.values(os.networkInterfaces()).flat()
+    .filter((a) => a.family === 'IPv4' && !a.internal)
+    .map((a) => `http://${a.address}:${port}`);
+  console.log(`Cờ Tỷ Phú chạy tại http://localhost:${port}`);
+  if (lan.length) console.log(`Cùng mạng LAN: ${lan.join('  ')}`);
+  if (process.env.NO_TUNNEL) return;
+  startTunnel(port).catch((e) => console.warn(`Không mở được Cloudflare tunnel: ${e.message}`));
+});
+
+// Cloudflare quick tunnel: public link for multiplayer over the Internet, no account needed.
+async function startTunnel(port) {
+  const fs = require('fs');
+  const { bin, install, Tunnel } = require('cloudflared');
+  if (!fs.existsSync(bin)) {
+    console.log('Đang tải cloudflared (chỉ lần đầu)...');
+    await install(bin);
+  }
+  const t = Tunnel.quick(`http://localhost:${port}`);
+  t.once('url', (url) => console.log(`Chơi qua Internet: ${url}`));
+  t.on('error', (e) => console.warn(`Cloudflare tunnel lỗi: ${e.message}`));
+  process.on('exit', () => t.stop());
+}

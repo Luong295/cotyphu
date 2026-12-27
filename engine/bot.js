@@ -17,6 +17,12 @@ const { act } = require('./fsm');
 
 function stepBot(g) {
   if (g.status !== 'playing') return false;
+  if (g.fsm === 'ORDER_ROLL') {
+    const bot = g.players.find((x) => x.isBot && g.orderPending.includes(x.id));
+    if (!bot) return false;
+    act(g, bot.token, 'roll');
+    return true;
+  }
   const p = g.players[g.turn];
   if (!p || !p.isBot || !p.alive) return false;
 

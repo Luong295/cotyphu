@@ -57,6 +57,7 @@ function newGame(code) {
     log: [],
     logN: 0,
     winner: null,
+    winnerId: null,
     winReason: null,
     deadline: null,
     botAt: null,
@@ -778,6 +779,7 @@ function finishGame(g, win) {
   g.pendingAction = null;
   g.pendingTile = null;
   g.winner = win.winner.name;
+  g.winnerId = win.winner.id;
   g.winReason = win.label;
   g.deadline = null;
   g.botAt = null;

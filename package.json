@@ -5,7 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test.js"
+    "test": "node test.js && node --test tests/account.test.js",
+    "test:integration": "node --test tests/server.test.js",
+    "check:db": "node scripts/check-db.js"
   },
   "license": "MIT",
   "dependencies": {

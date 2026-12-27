@@ -84,6 +84,32 @@ button.full { width: 100%; padding: .75em; font-size: 1.05rem; }
 }
 #iconPick input:checked + span { border-color: var(--accent); background: rgba(16, 185, 129, .2); }
 
+/* Account and completed-match history */
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-bottom: 1rem; }
+.account-panel { margin-bottom: 1.25rem; padding-bottom: 1.15rem; border-bottom: 1px solid rgba(255,255,255,.12); }
+.account-heading { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .8rem; }
+.account-heading strong { display: block; font-size: 1.15rem; overflow-wrap: anywhere; }
+.account-label { display: block; font-size: .78rem; color: var(--muted); margin-bottom: .2rem; }
+#historyBtn { font-size: .9rem; }
+#historyPanel { padding-top: .85rem; }
+.account-message { color: var(--muted); font-size: .84rem; margin: .65rem 0; overflow-wrap: anywhere; }
+.account-message.error { color: #fca5a5; }
+.match-stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .45rem; }
+.match-stats div { background: var(--bg); border: 1px solid #334155; border-radius: 8px; padding: .55rem; text-align: center; }
+.match-stats span { display: block; color: var(--muted); font-size: .75rem; }
+.match-stats strong { font-size: 1.35rem; }
+.match-win { color: #6ee7b7; font-weight: 600; }
+.match-loss { color: #fca5a5; font-weight: 600; }
+.history-table-wrap { margin: .65rem 0; overflow-x: auto; }
+.history-table { width: 100%; border-collapse: collapse; font-size: .78rem; text-align: left; }
+.history-table th { color: var(--muted); font-weight: 600; }
+.history-table td, .history-table th { padding: .55rem .3rem; border-bottom: 1px solid #334155; }
+.history-table td:last-child, .history-table th:last-child { text-align: right; }
+.history-table td small { display: block; color: var(--muted); margin-top: .2rem; }
+.history-pager { display: flex; align-items: center; justify-content: space-between; gap: .35rem; margin-top: .55rem; font-size: .75rem; }
+#name[readonly] { color: var(--muted); cursor: default; }
+.topbar-right { display: flex; gap: .35rem; flex-wrap: wrap; }
+
 /* Topbar */
 .topbar {
   display: flex; align-items: center; justify-content: space-between;

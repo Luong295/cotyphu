@@ -1,12 +1,6 @@
 const $ = (s) => document.querySelector(s);
 let BOARD = [], state = null, me = null;
 
-const token = localStorage.cotyphuToken ||= Array.from(
-  crypto.getRandomValues(new Uint8Array(16)),
-  (b) => b.toString(16).padStart(2, '0')
-).join('');
-$('#name').value = localStorage.cotyphuName || '';
-
 const ICONS = ['🐉', '🐯', '🐼', '🦄', '🐃', '🛵', '🚀', '⛵', '🌸', '⚽', '🎸', '🍜'];
 const savedIcon = ICONS.includes(localStorage.cotyphuIcon) ? localStorage.cotyphuIcon : ICONS[0];
 $('#iconPick').append(...ICONS.map((ic) => {
@@ -215,11 +209,10 @@ $('#newRoom').onclick = () => {
 };
 $('#joinForm').onsubmit = (e) => {
   e.preventDefault();
-  const name = $('#name').value.trim(), room = $('#room').value.trim().toUpperCase();
+  const room = $('#room').value.trim().toUpperCase();
   const icon = $('#iconPick input:checked').value;
-  localStorage.cotyphuName = name;
   localStorage.cotyphuIcon = icon;
-  net.join(room, name, token, icon);
+  net.join(room, icon);
 };
 $('#btnAddBot').onclick = () => net.send('add_bot');
 $('#btnRemoveBot').onclick = () => net.send('remove_bot');
@@ -240,6 +233,7 @@ $('#btnExit').onclick = () => {
   $('#game').hidden = true;
   $('#lobby').hidden = false;
 };
+$('#btnLobby').onclick = $('#btnExit').onclick;
 
 function onJoined(id) {
   me = id;
@@ -273,6 +267,7 @@ setInterval(showTimer, 250);
 // HUD & Board Render
 function render() {
   const s = state;
+  if (!s) return;
   const cur = s.players[s.turn];
   const myTurn = s.status === 'playing' && cur?.id === me;
   const byId = Object.fromEntries(s.players.map((p) => [p.id, p]));
@@ -287,6 +282,7 @@ function render() {
   $('#waitingPanel').hidden = s.status !== 'waiting';
   $('#playPanel').hidden = s.status !== 'playing';
   $('#winPanel').hidden = s.status !== 'ended';
+  $('#btnLobby').hidden = s.status !== 'ended';
 
   // Mirrors hostOf() in engine/fsm.js.
   const isHost = (s.players.find((p) => p.id === s.hostId && !p.left)
@@ -303,6 +299,14 @@ function render() {
     $('#winReason').textContent = s.winReason || '';
     $('#btnRestart').hidden = !isHost;
     $('#restartHint').hidden = isHost;
+    const messages = {
+      saving: 'Đang lưu kết quả vào lịch sử…',
+      saved: 'Đã lưu kết quả trận đấu.',
+      retrying: 'Chưa lưu được kết quả, máy chủ đang tự thử lại.',
+      error: 'Không thể lưu kết quả trận đấu.',
+    };
+    $('#resultSaveStatus').textContent = messages[s.saveStatus] || '';
+    $('#resultSaveStatus').classList.toggle('error', s.saveStatus === 'retrying' || s.saveStatus === 'error');
   }
 
   // Player HUD Cards (split left & right)
@@ -631,6 +635,7 @@ function cardFx(s) {
   if (shownCard == null || n > shownCard) shownCard = n;
 }
 function showCard(c) {
+  if (!state) return;
   const who = state.players.find((p) => p.id === c.id);
   const el = document.createElement('div');
   el.className = 'chance-card';

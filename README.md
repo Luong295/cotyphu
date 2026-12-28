@@ -14,6 +14,11 @@ npm test           # kiểm tra luật chơi
 ```
 Chơi qua mạng LAN: bạn bè mở `http://<IP-máy-bạn>:3000`.
 
+## Giới hạn và theo dõi API
+- Đăng nhập/đăng ký: 12 lần / 15 phút / IP. Toàn bộ `/api`: 120 lần / phút / IP. Thao tác trong game: 20 lần / 5 giây / tài khoản (rời phòng không bị chặn).
+- Trang `/admin.html` hiện số lần gọi từng API, từng IP, lỗi và cảnh báo bất thường. Số liệu nằm trong RAM, mất khi khởi động lại server.
+- Cấp quyền xem: **đăng ký tài khoản trước**, thêm `ADMIN_USERNAMES=ten_tai_khoan` vào `.env` (nhiều tên cách nhau bằng dấu phẩy), rồi khởi động lại server.
+
 ## Luật (Business Tour, bàn 32 ô, 2–4 người + Bot AI)
 - Mỗi người bắt đầu với 2.000.000đ; đi qua ô Xuất Phát nhận 300.000đ.
 - Mua đất trống và xây ngay 0–3 nhà trong cùng lượt. Quay lại ô của mình: xây thêm nhà, rồi Khách sạn (cấp 4), rồi Khu nghỉ dưỡng (cấp 5).
@@ -30,5 +35,6 @@ Chơi qua mạng LAN: bạn bè mở `http://<IP-máy-bạn>:3000`.
 ## Cấu trúc
 - `engine/` — luật chơi: `constants.js`, `rules.js`, `fsm.js` (máy trạng thái), `bot.js` (Bot AI); `game.js` gom lại, có `test.js`
 - `server.js` — Express + Socket.IO, phòng lưu trong bộ nhớ
+- `lib/monitor.js` — đếm số lần gọi API và ghi lỗi cho trang `/admin.html`
 - `public/` — giao diện (`ui.js`, `style.css` dùng chung với bản PHP, `net.js` là phần kết nối)
 - `public/board.json` — dữ liệu 32 ô bàn cờ

@@ -18,6 +18,7 @@ SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 SUPABASE_SECRET_KEY=YOUR_SECRET_KEY
 PORT=3000
 COOKIE_SECURE=false
+ADMIN_USERNAMES=
 ```
 
 Khóa bí mật chỉ được đặt trong `.env`, không đưa vào Git, `public/`, ảnh chụp hay tin nhắn. `.gitignore` đã loại trừ tệp này. Dùng `COOKIE_SECURE=true` và HTTPS khi triển khai thực tế; HTTP chỉ nên dùng để thử nghiệm cục bộ.

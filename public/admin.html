@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Theo dõi API — Cờ Tỷ Phú</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    main { max-width: 1000px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+    h1 { font-size: 1.5rem; margin: 0; }
+    h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+    #message { color: #475569; margin: .4rem 0 1rem; }
+    #message.error { color: #b91c1c; font-weight: 600; }
+    #alerts { margin: 0; padding: .8rem 1rem .8rem 2.2rem; background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; color: #991b1b; }
+    .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid #cbd5e1; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; text-align: left; }
+    th, td { padding: .55rem .8rem; border-bottom: 1px solid #e2e8f0; }
+    th { color: #475569; white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .bad { color: #b91c1c; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Theo dõi số lần gọi API</h1>
+    <p id="message" role="status">Đang tải…</p>
+    <p><a href="/">Về trang chơi</a></p>
+    <div id="report" hidden>
+      <ul id="alerts" role="alert" hidden></ul>
+      <h2>Số lần gọi theo API</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>API</th><th class="num">Tổng</th><th class="num">1 phút qua</th><th class="num">Bị chặn</th><th class="num">Lỗi</th></tr></thead>
+        <tbody id="calls"></tbody>
+      </table></div>
+      <h2>Số lần gọi theo IP (phút hiện tại)</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>IP</th><th class="num">Đã dùng / giới hạn</th></tr></thead>
+        <tbody id="ips"></tbody>
+      </table></div>
+      <h2>Lỗi và lần bị chặn gần đây</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Lần cuối</th><th>Loại</th><th>Đường dẫn</th><th>IP / tài khoản</th><th class="num">Số lần</th><th>Chi tiết</th></tr></thead>
+        <tbody id="events"></tbody>
+      </table></div>
+    </div>
+  </main>
+  <script src="admin.js"></script>
+</body>
+</html>

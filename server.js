@@ -10,8 +10,9 @@ const { databaseFromEnv } = require('./lib/supabase');
 const { buildCompletedSnapshot } = require('./lib/match-results');
 const {
   normalizeUsername, validUsername, validPassword, hashPassword, verifyPassword,
-  sessionIdFromCookie, createSessions, createRateLimiter,
+  sessionIdFromCookie, createSessions, createLimiter, createRateLimiter,
 } = require('./lib/auth');
+const { createMonitor, SERVER_ERROR, BLOCKED, LOGIN_FAILED } = require('./lib/monitor');
 
 function sameOrigin(req) {
   const origin = req.headers.origin;
@@ -22,7 +23,9 @@ function sameOrigin(req) {
   } catch { return false; }
 }
 
-function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000, retryBaseMs = 2000 }) {
+const GAME_CALLS = 'Thao tác trong game';
+
+function createServer({ db, adminUsernames = [], secureCookies = false, emptyRoomTtl = 10 * 60 * 1000, retryBaseMs = 2000 }) {
   if (!db) throw new Error('Missing database adapter');
   const app = express();
   app.disable('x-powered-by');
@@ -37,6 +40,25 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
   });
   const sessions = createSessions({ secure: secureCookies });
   const authLimiter = createRateLimiter();
+  const apiLimiter = createLimiter({ maxAttempts: 120, windowMs: 60 * 1000 });
+  const gameLimiter = createLimiter({ maxAttempts: 20, windowMs: 5 * 1000 });
+  const monitor = createMonitor();
+  const apiRoutes = new Set();
+
+  app.use('/api', (req, res, next) => {
+    const route = `${req.method} ${(req.baseUrl + req.path).toLowerCase().replace(/\/$/, '')}`;
+    // Unknown paths share one row, so made-up URLs cannot fill the memory.
+    const name = apiRoutes.has(route) ? route : 'API không tồn tại';
+    const ip = req.ip;
+    monitor.call(name);
+    res.on('finish', () => {
+      if (res.statusCode === 429) monitor.fail(BLOCKED, name, ip);
+      else if (res.statusCode >= 500) monitor.fail(SERVER_ERROR, name, ip, res.locals.errorCode);
+      else if (res.statusCode === 401 && name === 'POST /api/auth/login') monitor.fail(LOGIN_FAILED, name, ip);
+    });
+    next();
+  });
+  app.use('/api', createRateLimiter(apiLimiter));
 
   app.use('/api', express.json({ limit: '8kb' }));
   app.use('/api', (req, res, next) => {
@@ -53,6 +75,19 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
     if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
     req.user = user;
     next();
+  }
+
+  function requireAdmin(req, res, next) {
+    if (!adminUsernames.includes(req.user.username)) {
+      return res.status(403).json({ error: 'Tài khoản này không có quyền quản trị.' });
+    }
+    next();
+  }
+
+  // Keeps the error code for the monitoring page as well as the terminal.
+  function logError(res, label, error) {
+    res.locals.errorCode = String(error?.code || error?.name || '');
+    console.warn(`${label} failed:`, res.locals.errorCode);
   }
 
   function disconnectSession(id) {
@@ -78,7 +113,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
       if (error?.code === '23505' || error?.status === 409) {
         return res.status(409).json({ error: 'Tên đăng nhập đã được sử dụng.' });
       }
-      console.warn('Register failed:', error?.code || error?.name);
+      logError(res, 'Register', error);
       res.status(503).json({ error: 'Chưa thể đăng ký. Hãy kiểm tra kết nối Supabase.' });
     }
   });
@@ -97,7 +132,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
       disconnectSession(session.oldId);
       res.json({ user: session.user });
     } catch (error) {
-      console.warn('Login failed:', error?.code || error?.name);
+      logError(res, 'Login', error);
       res.status(503).json({ error: 'Chưa thể đăng nhập. Hãy kiểm tra kết nối Supabase.' });
     }
   });
@@ -117,10 +152,18 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
       // The ID comes from the authenticated session, never from a client-supplied user_id.
       res.json(await db.getHistory(req.user.id, page));
     } catch (error) {
-      console.warn('History failed:', error?.code || error?.name);
+      logError(res, 'History', error);
       res.status(503).json({ error: 'Không thể tải lịch sử lúc này.' });
     }
   });
+
+  app.get('/api/admin/stats', requireUser, requireAdmin, (req, res) => {
+    res.json({ ...monitor.report(), ips: apiLimiter.usage().slice(0, 50) });
+  });
+
+  for (const { route } of app.router.stack) {
+    if (route) for (const method of Object.keys(route.methods)) apiRoutes.add(`${method.toUpperCase()} ${route.path}`);
+  }
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Không tìm thấy đường dẫn.' }));
   app.use((error, req, res, next) => {
@@ -128,6 +171,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
     if (error instanceof SyntaxError || error?.type === 'entity.too.large') {
       return res.status(400).json({ error: 'Dữ liệu yêu cầu không hợp lệ.' });
     }
+    logError(res, 'Request', error);
     return res.status(500).json({ error: 'Máy chủ gặp lỗi.' });
   });
   app.use(express.static(path.join(__dirname, 'public')));
@@ -164,6 +208,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
     } catch {
       meta.saveStatus = 'error';
       console.error('Ended game missing confirmed winner or account ID');
+      monitor.fail(SERVER_ERROR, 'Lưu kết quả trận', `Phòng ${code}`, 'MISSING_WINNER');
       return;
     }
     meta.saveStatus = 'saving';
@@ -177,6 +222,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
         meta.saveStatus = 'saved';
       } catch (error) {
         console.warn('Match history write failed:', error?.code || error?.name);
+        monitor.fail(SERVER_ERROR, 'Lưu kết quả trận', `Phòng ${code}`, String(error?.code || error?.name || ''));
         meta.saveStatus = 'retrying';
         if (!closed) {
           const delay = Math.min(60000, retryBaseMs * 2 ** Math.min(meta.attempts - 1, 8));
@@ -239,8 +285,25 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
       return false;
     }
 
+    const { id: userId, username } = socket.data.user;
+    function allowCall() {
+      monitor.call(GAME_CALLS);
+      // Counted per account: a per-connection limit could be reset just by reconnecting.
+      const wait = gameLimiter.hit(userId);
+      if (!wait) return true;
+      monitor.fail(BLOCKED, GAME_CALLS, username);
+      socket.emit('error_msg', `Bạn thao tác quá nhanh, vui lòng chờ ${wait} giây.`);
+      return false;
+    }
+    // The game rules throw plain Error; any other type is a bug in the code.
+    function reportBug(error) {
+      if (error.name === 'Error') return;
+      console.error(error);
+      monitor.fail(SERVER_ERROR, GAME_CALLS, username, error.name);
+    }
+
     socket.on('join', (msg) => {
-      if (!checkSession()) return;
+      if (!checkSession() || !allowCall()) return;
       const { icon } = msg || {};
       const room = String(msg?.room ?? '').toUpperCase();
       try {
@@ -260,6 +323,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
         broadcast(room);
       } catch (e) {
         if (rooms.get(room)?.players.length === 0) rooms.delete(room);
+        reportBug(e);
         socket.emit('error_msg', e.message);
       }
     });
@@ -272,6 +336,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
     });
 
     socket.on('leave', () => {
+      monitor.call(GAME_CALLS); // counted but never blocked, so nobody gets stuck in a room
       const { room, token } = socket.data;
       if (!room) return;
       socket.leave(room);
@@ -288,7 +353,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
     });
 
     socket.on('action', (msg) => {
-      if (!checkSession()) return;
+      if (!checkSession() || !allowCall()) return;
       const { type, tile, houses } = msg || {};
       const { room, token } = socket.data;
       if (!room) return socket.emit('error_msg', 'Bạn chưa vào phòng');
@@ -308,6 +373,7 @@ function createServer({ db, secureCookies = false, emptyRoomTtl = 10 * 60 * 1000
         broadcast(room);
         armTimer(room);
       } catch (e) {
+        reportBug(e);
         socket.emit('error_msg', e.message);
       }
     });
@@ -341,6 +407,7 @@ if (require.main === module) {
     const db = databaseFromEnv();
     const { server } = createServer({
       db,
+      adminUsernames: (process.env.ADMIN_USERNAMES || '').split(',').map(normalizeUsername).filter(Boolean),
       secureCookies: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
       emptyRoomTtl: Number(process.env.ROOM_TTL_MS) || 10 * 60 * 1000,
     });
